@@ -36,7 +36,8 @@ struct waveshare_hx8394_config {
 	struct pwm_dt_spec backlight;
 	struct mipi_dsi_timings timings;
 	uint8_t num_of_lanes;
-	uint8_t pixel_format;
+	uint8_t dsi_pixel_format;
+	pixel_format_t supported_pixel_formats[2];
 	uint16_t panel_width;
 	uint16_t panel_height;
 	uint8_t channel;
@@ -211,8 +212,8 @@ static void waveshare_hx8394_get_capabilities(const struct device *dev,
 	memset(capabilities, 0, sizeof(struct display_capabilities));
 	capabilities->x_resolution = config->panel_width;
 	capabilities->y_resolution = config->panel_height;
-	capabilities->supported_pixel_formats = config->pixel_format;
-	capabilities->current_pixel_format = config->pixel_format;
+	capabilities->supported_pixel_formats = config->supported_pixel_formats;
+	capabilities->current_pixel_format = config->supported_pixel_formats[0];
 	capabilities->current_orientation = DISPLAY_ORIENTATION_NORMAL;
 }
 
@@ -230,7 +231,7 @@ static int waveshare_hx8394_init(const struct device *dev)
 	const struct waveshare_hx8394_config *config = dev->config;
 	struct mipi_dsi_device mdev = {
 		.data_lanes = config->num_of_lanes,
-		.pixfmt = config->pixel_format,
+		.pixfmt = config->dsi_pixel_format,
 		.timings = config->timings,
 		/* LPM keeps the host sending this sequence in low power mode,
 		 * which is the only mode the panel accepts it in.
@@ -241,7 +242,7 @@ static int waveshare_hx8394_init(const struct device *dev)
 	uint8_t lanes;
 	int ret;
 
-	switch (config->pixel_format) {
+	switch (config->dsi_pixel_format) {
 	case MIPI_DSI_PIXFMT_RGB565:
 		colmod = 0x55;
 		break;
@@ -253,7 +254,7 @@ static int waveshare_hx8394_init(const struct device *dev)
 		colmod = 0x77;
 		break;
 	default:
-		LOG_ERR("Unsupported pixel format %u", config->pixel_format);
+		LOG_ERR("Unsupported pixel format %u", config->dsi_pixel_format);
 		return -ENOTSUP;
 	}
 
@@ -363,7 +364,12 @@ static int waveshare_hx8394_init(const struct device *dev)
 			.vsync = DT_PROP(waveshare_hx8394_TIMING_NODE(id), vsync_len),                  \
 		},                                                                                 \
 		.num_of_lanes = DT_INST_PROP_BY_IDX(id, data_lanes, 0),                            \
-		.pixel_format = DT_INST_PROP(id, pixel_format),                                    \
+		.dsi_pixel_format = DT_INST_PROP(id, pixel_format),                                \
+		.supported_pixel_formats = {                                                       \
+			DT_INST_PROP(id, pixel_format) == MIPI_DSI_PIXFMT_RGB565                   \
+				? PIXEL_FORMAT_RGB_565 : PIXEL_FORMAT_RGB_888,                     \
+			0,                                                                         \
+		},                                                                                 \
 		.panel_width = DT_INST_PROP(id, width),                                            \
 		.panel_height = DT_INST_PROP(id, height),                                          \
 		.channel = DT_INST_REG_ADDR(id),                                                   \

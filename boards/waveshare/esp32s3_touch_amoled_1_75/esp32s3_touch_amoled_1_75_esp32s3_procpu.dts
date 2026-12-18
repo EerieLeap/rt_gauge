@@ -7,7 +7,6 @@
 
 #include <espressif/esp32s3/esp32s3.dtsi>
 #include "esp32s3_touch_amoled_1_75-pinctrl.dtsi"
-#include <zephyr/dt-bindings/display/panel.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <espressif/partitions_0x0_amp_16M.dtsi>
 
@@ -83,7 +82,7 @@
 
 			// Display properties
 			// Big-endian RGB565: LVGL renders RGB565_SWAPPED, no swap pass.
-			pixel-format = <PANEL_PIXEL_FORMAT_RGB_565X>;
+			pixel-format = "rgb565x";
 			width = <466>;
 			height = <466>;
             x-offset = <6>;

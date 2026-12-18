@@ -38,7 +38,7 @@ config MSPI_ESP32_INTERRUPT
 
 config MSPI_ESP32_PSRAM_DMA
 	bool "Transfer directly out of PSRAM buffers"
-	depends on ESP_SPIRAM
+	depends on SOC_FAMILY_ESPRESSIF_SPIRAM
 	help
 	  Hand a PSRAM buffer to be sent straight to the DMA instead of copying
 	  it into internal RAM first. The buffer must start on a data cache line

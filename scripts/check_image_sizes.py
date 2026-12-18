@@ -13,11 +13,10 @@ It fails (exit status 1) when
 * the application's signed image (zephyr.signed.bin) does not fit slot0_partition minus the swap
   trailer (CONFIG_MCUBOOT_UPDATE_FOOTER_SIZE, which sysbuild takes from MCUboot's configuration);
   an image above that size is built but MCUboot cannot swap it;
-* an image with PSRAM (CONFIG_ESP_SPIRAM) places more in external RAM than CONFIG_ESP_SPIRAM_SIZE:
-  from the start of ext_dram_seg to _ext_ram_end in the linker map (<kernel bin name>.map). That
-  covers the copied text and rodata, the static data (the display buffers, the LVGL pool) and the
-  SPIRAM heap; the linker's own overflow check does not count the copies. A missing map or symbol
-  fails the check;
+* an image with PSRAM exceeds CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM_SIZE, measured from the start of
+  ext_dram_seg to _ext_ram_end in the linker map (<kernel bin name>.map). That covers the copied
+  text and rodata, the static data (the display buffers, the LVGL pool) and the SPIRAM heap.
+  A missing map or symbol fails the check;
 * slot0_partition and slot1_partition differ in size, or MCUboot and the application disagree on any
   partition (the two are built from different devicetrees: app/boards/partitions/ is meant to be
   the one table both include).
@@ -172,10 +171,14 @@ def main() -> int:
                 f"the signed application ({fmt(sizes['application'])}) does not fit slot0_partition minus the swap "
                 f"trailer ({fmt(app_limit)}): MCUboot could not swap it"
             )
-    if app_config.get("CONFIG_ESP_SPIRAM") != "y":
-        print("  PSRAM check skipped: the application has no CONFIG_ESP_SPIRAM")
+    psram_key = "CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM"
+    if psram_key not in app_config and "CONFIG_ESP_SPIRAM" in app_config:
+        psram_key = "CONFIG_ESP_SPIRAM"  # Build from before Zephyr renamed the Espressif options.
+    if app_config.get(psram_key) != "y":
+        print(f"  PSRAM check skipped: the application has no {psram_key}")
     else:
-        psram_size = int(app_config.get("CONFIG_ESP_SPIRAM_SIZE", "0"), 0)
+        size_key = f"{psram_key}_SIZE"
+        psram_size = int(app_config.get(size_key, "0"), 0)
         map_file = app_dir / "zephyr" / f"{app_config.get('CONFIG_KERNEL_BIN_NAME', 'zephyr')}.map"
         try:
             psram = read_psram_use(map_file)
@@ -183,14 +186,14 @@ def main() -> int:
             failures.append(f"PSRAM check impossible: {error}")
             psram = None
         if psram is not None and psram_size == 0:
-            failures.append("CONFIG_ESP_SPIRAM is set but CONFIG_ESP_SPIRAM_SIZE is 0 or missing")
+            failures.append(f"{psram_key} is set but {size_key} is 0 or missing")
         elif psram is not None:
             psram_used = psram[1] - psram[0]
-            print(line("PSRAM", map_file.name, psram_used, "CONFIG_ESP_SPIRAM_SIZE", psram_size))
+            print(line("PSRAM", map_file.name, psram_used, size_key, psram_size))
             if psram_used > psram_size:
                 failures.append(
                     f"the static data in PSRAM ({fmt(psram_used)}, up to _ext_ram_end) exceeds "
-                    f"CONFIG_ESP_SPIRAM_SIZE ({fmt(psram_size)}): shrink the image or the LVGL pool"
+                    f"{size_key} ({fmt(psram_size)}): shrink the image or the LVGL pool"
                 )
     print(f"  (CONFIG_ROM_END_OFFSET {rom_end_offset:#x}, CONFIG_MCUBOOT_UPDATE_FOOTER_SIZE {footer:#x})")
 

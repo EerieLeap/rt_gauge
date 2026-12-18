@@ -9,7 +9,6 @@
 #include <espressif/esp32p4/esp32p4.dtsi>
 #include "esp32p4_wifi6_touch_lcd_5_esp32p4_hpcore-pinctrl.dtsi"
 #include <zephyr/dt-bindings/input/input-event-codes.h>
-#include <zephyr/dt-bindings/display/panel.h>
 #include <zephyr/dt-bindings/mipi_dsi/mipi_dsi.h>
 #include <zephyr/dt-bindings/pwm/pwm.h>
 #include <espressif/partitions_0x2000_default_32M.dtsi>
@@ -170,7 +169,7 @@
 
 &dsi_display {
 	status = "okay";
-	pixel-format = <PANEL_PIXEL_FORMAT_RGB_565>;
+	pixel-format = "rgb565";
 	width = <720>;
 	height = <1280>;
 };

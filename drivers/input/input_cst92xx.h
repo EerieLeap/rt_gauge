@@ -39,6 +39,7 @@ struct cst92xx_config {
 
 /** cst92xx data. */
 struct cst92xx_data {
+	struct input_common_data common;
 	/** Device pointer. */
 	const struct device *dev;
 	/** Work queue (for deferred read). */

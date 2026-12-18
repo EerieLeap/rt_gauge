@@ -22,6 +22,12 @@ Connected device should be visible in the container as `/dev/ttyACM0`. Test pres
 
 ### Building
 
+[west.yml](west.yml) tracks Zephyr `main`. The hardware drivers use the display and input APIs introduced after
+Zephyr 4.5 (tested with `6543a9572473`, version 4.5.99). To update an existing west workspace with the Git submodules
+initialized, run `tools/update_zephyr.sh` from the repository root. It removes the project's patches, updates Zephyr,
+its modules and the Espressif blobs, then reapplies the patches. Use `tools/update_zephyr.sh --check` to check the
+patches without updating.
+
 For VS Code build setup examples, refer to `.vscode_example/tasks.json`. Alternatively, you can build the application using the following command:
 
 ```shell

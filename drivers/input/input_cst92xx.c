@@ -200,15 +200,16 @@ static int cst92xx_process(const struct device *dev)
 	if (!pressed) {
 		if (data->pressed) {
 			data->pressed = false;
-			input_report_key(dev, INPUT_BTN_TOUCH, 0, true, K_FOREVER);
+			input_report_key(dev, INPUT_BTN_TOUCH, 0);
 		}
 	} else {
 		data->pressed = true;
 		data->tracked_id = primary.id;
-		input_report_abs(dev, INPUT_ABS_X, primary.x, false, K_FOREVER);
-		input_report_abs(dev, INPUT_ABS_Y, primary.y, false, K_FOREVER);
-		input_report_key(dev, INPUT_BTN_TOUCH, 1, true, K_FOREVER);
+		input_report_abs(dev, INPUT_ABS_X, primary.x);
+		input_report_abs(dev, INPUT_ABS_Y, primary.y);
+		input_report_key(dev, INPUT_BTN_TOUCH, 1);
 	}
+	input_sync(dev);
 
 #ifdef CONFIG_INPUT_CST92XX_EV_DEVICE
 	uint8_t gesture = CST92XX_GESTURE_CODE_NONE;
@@ -218,7 +219,8 @@ static int cst92xx_process(const struct device *dev)
 	}
 
 	if (gesture != CST92XX_GESTURE_CODE_NONE) {
-		input_report(dev, INPUT_EV_DEVICE, (uint16_t)gesture, 0, true, K_FOREVER);
+		input_report(dev, INPUT_EV_DEVICE, (uint16_t)gesture, 0, K_FOREVER);
+		input_sync(dev);
 		LOG_DBG("Gesture detected: %d", gesture);
 	}
 #endif
@@ -237,14 +239,14 @@ static void cst92xx_work_handler(struct k_work *work)
 static void cst92xx_isr_handler(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
 {
 	struct cst92xx_data *data = CONTAINER_OF(cb, struct cst92xx_data, int_gpio_cb);
-	k_work_submit(&data->work);
+	input_work_submit(&data->work);
 }
 #else
 static void cst92xx_timer_handler(struct k_timer *timer)
 {
 	struct cst92xx_data *data = CONTAINER_OF(timer, struct cst92xx_data, timer);
 
-	k_work_submit(&data->work);
+	input_work_submit(&data->work);
 }
 #endif
 

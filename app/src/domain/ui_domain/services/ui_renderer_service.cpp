@@ -11,7 +11,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
-#ifdef CONFIG_ESP32_PPA
+#ifdef CONFIG_SOC_FAMILY_ESPRESSIF_PPA
     #include <driver/ppa.h>
     #include <zephyr/cache.h>
 #endif
@@ -135,7 +135,7 @@ void Rotate(
     );
 }
 
-    #ifdef CONFIG_ESP32_PPA
+    #ifdef CONFIG_SOC_FAMILY_ESPRESSIF_PPA
 
 ppa_client_handle_t ppa_client = nullptr;
 
@@ -316,14 +316,14 @@ int InitializeRotation(lv_display_t* display) {
         memset(frame, 0, size);
         frames[i] = std::unique_ptr<uint8_t[], FrameDeleter>(frame, FrameDeleter{ size });
 
-    #ifdef CONFIG_ESP32_PPA
+    #ifdef CONFIG_SOC_FAMILY_ESPRESSIF_PPA
         // Both the scanout and the accelerator reach the frame over DMA, so the
         // zeroing has to be in memory before either of them looks at it.
         sys_cache_data_flush_range(frame, size);
     #endif
     }
 
-    #ifdef CONFIG_ESP32_PPA
+    #ifdef CONFIG_SOC_FAMILY_ESPRESSIF_PPA
     ppa_client_config_t client_config{};
     client_config.oper_type = PPA_OPERATION_SRM;
     client_config.max_pending_trans_num = 1;

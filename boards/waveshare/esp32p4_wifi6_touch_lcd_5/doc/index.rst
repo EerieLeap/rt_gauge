@@ -68,7 +68,7 @@ The panel is scanned out by the DSI bridge, so ``zephyr,display`` points at
 ``dsi_display`` rather than at the panel controller; the panel node only runs
 the bring-up sequence and publishes the DPI timings that the host programs when
 the panel attaches. Two RGB565 framebuffers of 1.76 MB each are allocated from
-PSRAM, which is why ``ESP_SPIRAM_HEAP_SIZE`` is raised for this board.
+PSRAM, which is why ``SOC_FAMILY_ESPRESSIF_SPIRAM_HEAP_SIZE`` is raised for this board.
 
 The panel uses the out-of-tree ``waveshare,hx8394`` driver rather than the
 in-tree ``himax,hx8394`` one. Both drive the same controller, but the power,

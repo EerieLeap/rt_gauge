@@ -1017,10 +1017,10 @@ static int IRAM_ATTR transfer_piece(const struct device *dev, const struct mspi_
 		 * data from PSRAM to the SPI before the user start: "Delay here is
 		 * required for EDMA to pass data from PSRAM to GPSPI". Its
 		 * SPI_EDMA_SETUP_TIME_US(spi_speed) is spi_speed * 1 / 50000 /
-		 * CONFIG_SPIRAM_SPEED + 1 us, spi_speed in Hz and the PSRAM speed in MHz.
+		 * psram_speed + 1 us, spi_speed in Hz and psram_speed in MHz.
 		 */
 		esp_rom_delay_us((uint32_t)data->dev_config.timing_conf.real_freq / 50000U /
-					 CONFIG_SPIRAM_SPEED + 1U);
+					 CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM_SPEED + 1U);
 	}
 #endif
 #ifdef CONFIG_MSPI_ESP32_STATS

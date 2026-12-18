@@ -1,0 +1,11 @@
+--- a/src/draw/espressif/ppa/lv_draw_ppa_private.h
++++ b/src/draw/espressif/ppa/lv_draw_ppa_private.h
+@@ -34,6 +34,8 @@
+ #if defined(CONFIG_CACHE_L2_CACHE_LINE_SIZE)
+ #define LV_DRAW_PPA_CACHE_LINE_SIZE CONFIG_CACHE_L2_CACHE_LINE_SIZE
++#elif defined(CONFIG_SOC_ESP32P4_CACHE_L2_LINE_SIZE)
++#define LV_DRAW_PPA_CACHE_LINE_SIZE CONFIG_SOC_ESP32P4_CACHE_L2_LINE_SIZE
+ #elif defined(CONFIG_CACHE_L1_DCACHE_LINE_SIZE)
+ #define LV_DRAW_PPA_CACHE_LINE_SIZE CONFIG_CACHE_L1_DCACHE_LINE_SIZE
+ #else
+ #error "Cannot determine the data cache line size for the PPA draw unit"

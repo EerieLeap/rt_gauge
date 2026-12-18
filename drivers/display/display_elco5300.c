@@ -289,13 +289,15 @@ static void co5300_te_edge_rule(struct co5300_data *data, bool frame_start) {
 #endif /* CONFIG_ELCO5300_TE_SYNC */
 
 static void co5300_get_capabilities(const struct device *dev, struct display_capabilities *capabilities) {
+	static const pixel_format_t formats[] = {
+		PIXEL_FORMAT_L_8, PIXEL_FORMAT_RGB_565X, PIXEL_FORMAT_RGB_888, 0
+	};
 	const struct co5300_data *data = dev->data;
 	const struct co5300_config *config = dev->config;
 
 	memset(capabilities, 0, sizeof(struct display_capabilities));
 
-	/* Exactly what co5300_set_pixel_format() accepts. */
-	capabilities->supported_pixel_formats = PIXEL_FORMAT_L_8 | PIXEL_FORMAT_RGB_565X | PIXEL_FORMAT_RGB_888;
+	capabilities->supported_pixel_formats = formats;
 	capabilities->current_pixel_format = data->pixel_format;
 
 	/* Only 0 and 180 degrees exist, so the resolution is never swapped. */
@@ -1023,7 +1025,7 @@ static int co5300_blanking_on(const struct device *dev) {
 }
 
 /* The caller holds data->lock. */
-static int co5300_set_pixel_format_locked(const struct device *dev, const enum display_pixel_format pixel_format) {
+static int co5300_set_pixel_format_locked(const struct device *dev, const pixel_format_t pixel_format) {
 	struct co5300_data *data = dev->data;
 	uint8_t tx_data;
 	uint8_t bytes_per_pixel;
@@ -1054,12 +1056,12 @@ static int co5300_set_pixel_format_locked(const struct device *dev, const enum d
 	data->pixel_format = pixel_format;
 	data->bytes_per_pixel = bytes_per_pixel;
 
-	LOG_DBG("Pixel format set to %d", pixel_format);
+	LOG_DBG("Pixel format set to 0x%x", (unsigned int)pixel_format);
 
 	return 0;
 }
 
-static int co5300_set_pixel_format(const struct device *dev, const enum display_pixel_format pixel_format) {
+static int co5300_set_pixel_format(const struct device *dev, const pixel_format_t pixel_format) {
 	struct co5300_data *data = dev->data;
 	int ret = co5300_lock(data);
 
@@ -2404,7 +2406,7 @@ static DEVICE_API(display, co5300_api) = {
 		.width = DT_INST_PROP(inst, width),                             \
         .x_offset = DT_INST_PROP(inst, x_offset),                       \
 		.y_offset = DT_INST_PROP(inst, y_offset),                       \
-		.pixel_format = DT_INST_PROP(inst, pixel_format),               \
+		.pixel_format = PIX_FMT_DT_INST(inst),                          \
 		.orientation = DT_INST_ENUM_IDX(inst, orientation),             \
 		};                                                                  \
 	static struct co5300_data co5300_data_##inst = {                    \

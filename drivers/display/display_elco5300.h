@@ -147,7 +147,7 @@ struct co5300_config {
 	uint16_t width;
     uint16_t x_offset;
     uint16_t y_offset;
-	uint8_t pixel_format;
+	pixel_format_t pixel_format;
 	uint8_t orientation;
 };
 
@@ -212,7 +212,7 @@ struct co5300_te {
 struct co5300_data {
 	struct k_mutex lock; /* one operation (command sequence or whole write) at a time */
 	uint8_t bytes_per_pixel;
-	enum display_pixel_format pixel_format;
+	pixel_format_t pixel_format;
 	enum display_orientation orientation;
 	struct mspi_dev_cfg mspi_dev_config; /* current bus configuration, written only under lock */
 	bool io_mode_valid;                  /* mspi_dev_config.io_mode is what the bus runs */
