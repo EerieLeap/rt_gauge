@@ -279,8 +279,8 @@ void WidgetBase::OnActivated() {
     is_group_active_ = true;
     UpdateProcessingState();
 
-    if(IsReady() && IsProcessingEligible())
-        ReplayProperties();
+    // Only what changed while inactive: the rest is on display, and applying VALUE again would add a chart point.
+    ReplayPendingProperties();
 
     for(auto& child : children_)
         child->OnActivated();

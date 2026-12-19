@@ -242,20 +242,27 @@ ZTEST(horizontal_chart, test_a_pause_completes_the_scroll_and_the_next_point_app
     Tick(200);
     zassert_true(chart.Translate() > 0);
 
+    const auto start = lv_chart_get_x_start_point(chart.Plot(), chart.Series());
     chart.indicator.OnDeactivated();
     zassert_false(chart.IsScrolling());
     zassert_equal(chart.Translate(), 0);
 
-    // The replay on resume appends the stored value without a scroll, whatever came before the pause.
+    // No sample arrived during the pause, so resuming adds no point. Checked on the start point: through a binding,
+    // a point added again would repeat the last reading, and Newest() would not change.
     chart.indicator.OnActivated();
     zassert_false(chart.IsScrolling());
     zassert_equal(chart.Translate(), 0);
+    zassert_equal(lv_chart_get_x_start_point(chart.Plot(), chart.Series()), start);
+    zassert_equal(chart.Newest(), 4000);
 
-    // Scrolling resumes with the next value, now that a point is there to measure from.
     Tick(1000);
     chart.indicator.Update(70.0F);
-    zassert_true(chart.IsScrolling());
+    zassert_false(chart.IsScrolling());
     zassert_equal(chart.Newest(), 7000);
+
+    Tick(1000);
+    chart.indicator.Update(80.0F);
+    zassert_true(chart.IsScrolling());
 }
 
 ZTEST(horizontal_chart, test_a_long_gap_does_not_scroll) {

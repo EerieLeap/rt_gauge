@@ -471,9 +471,10 @@ All three management properties default to enabled/full coverage:
 condition so suspended widgets can be restored. Activity/visibility bindings
 accept booleans or numeric 0/1; direct configuration/store values require booleans.
 Restoration waits for **all** rendering gates to open, then applies retained
-properties without another source event. Hidden updates coalesce; charts do not
-reconstruct every hidden sample. Updates rejected during explicit inactivity
-are never replayed. Inactive controls cannot publish, navigate, or change
+properties without another source event. Hidden updates coalesce: a chart
+appends only the latest pending sample. Switching away and back without a new
+sample leaves the chart history unchanged. Updates rejected during explicit
+inactivity are never replayed. Inactive controls cannot publish, navigate, or change
 values; the one exception is a button's release, which a suspension that cuts a
 press short still sends.
 

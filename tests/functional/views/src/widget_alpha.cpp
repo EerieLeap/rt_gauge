@@ -193,6 +193,26 @@ void Clean(void* fixture) {
 
 ZTEST_SUITE(widget_alpha, NULL, Setup, Before, Clean, NULL);
 
+ZTEST(widget_alpha, test_screen_switches_do_not_draw_a_line_on_an_idle_chart) {
+    using eerie_leap::views::widgets::indicators::HorizontalChartIndicatorType;
+    auto configuration = Configuration(WidgetType::IndicatorHorizontalChart);
+    configuration->properties[WidgetPropertyType::CHART_TYPE] = static_cast<int>(HorizontalChartIndicatorType::Line);
+    configuration->properties[WidgetPropertyType::CHART_POINT_COUNT] = 4;
+    Scene scene(configuration);
+    scene.CheckBrightness(0);
+
+    for(int i = 0; i < 3; ++i) {
+        scene.widget->OnDeactivated();
+        scene.widget->OnActivated();
+        scene.CheckBrightness(0);
+    }
+
+    // Real zero readings still draw a line, even when they equal the initial value.
+    Publish(WidgetPropertyType::VALUE, 0);
+    Publish(WidgetPropertyType::VALUE, 0);
+    scene.CheckBrightness(255);
+}
+
 ZTEST(widget_alpha, test_chart_pixels_compose_series_alpha_once_and_preserve_history) {
     using eerie_leap::views::widgets::indicators::HorizontalChartIndicatorType;
     for(auto type : { HorizontalChartIndicatorType::Line, HorizontalChartIndicatorType::Bar }) {
