@@ -21,14 +21,19 @@ LOG_MODULE_REGISTER(navigation_service_logger);
 
 namespace {
 
-void PublishNavigation(NavigationAction action, NavigationPayloadType target_type, uint32_t target_id) {
+void PublishNavigation(
+    NavigationAction action,
+    NavigationPayloadType target_type,
+    uint32_t target_id,
+    NavigationDirection direction
+) {
     static constexpr auto CALLER = GetCallerName();
 
     NavigationEventChannel::GetInstance().PublishAsync(
         { .source_id = CALLER.hash,
             .type = NavigationEventType::Changed,
-            .payload = {
-                { NavigationPayloadType::Action, static_cast<uint32_t>(action) }, { target_type, target_id } } }
+            .payload = { { NavigationPayloadType::Action, static_cast<uint32_t>(action) }, { target_type, target_id },
+                { NavigationPayloadType::Direction, static_cast<uint32_t>(direction) } } }
     );
 }
 
@@ -125,19 +130,24 @@ int NavigationService::RequestGroup(
     return 0;
 }
 
-void NavigationService::PublishGroup(const std::optional<uint32_t>& screen_group_to_publish) {
+void NavigationService::PublishGroup(
+    const std::optional<uint32_t>& screen_group_to_publish,
+    NavigationDirection direction
+) {
     if(screen_group_to_publish.has_value())
-        PublishNavigation(NavigationAction::ShowGroup, NavigationPayloadType::TargetGroupId, *screen_group_to_publish);
+        PublishNavigation(
+            NavigationAction::ShowGroup, NavigationPayloadType::TargetGroupId, *screen_group_to_publish, direction
+        );
 }
 
-int NavigationService::GoToGroup(uint32_t screen_group_id) {
+int NavigationService::GoToGroup(uint32_t screen_group_id, NavigationDirection direction) {
     std::optional<uint32_t> screen_group_to_publish;
 
     k_mutex_lock(&lock_, K_FOREVER);
     const int res = RequestGroup(screen_group_id, true, screen_group_to_publish);
     k_mutex_unlock(&lock_);
 
-    PublishGroup(screen_group_to_publish);
+    PublishGroup(screen_group_to_publish, direction);
 
     return res;
 }
@@ -153,7 +163,7 @@ int NavigationService::Next() {
 
     k_mutex_unlock(&lock_);
 
-    PublishGroup(screen_group_to_publish);
+    PublishGroup(screen_group_to_publish, NavigationDirection::Left);
 
     return res;
 }
@@ -172,7 +182,7 @@ int NavigationService::Previous() {
 
     k_mutex_unlock(&lock_);
 
-    PublishGroup(screen_group_to_publish);
+    PublishGroup(screen_group_to_publish, NavigationDirection::Right);
 
     return res;
 }
@@ -193,12 +203,12 @@ int NavigationService::Back() {
 
     k_mutex_unlock(&lock_);
 
-    PublishGroup(screen_group_to_publish);
+    PublishGroup(screen_group_to_publish, NavigationDirection::Right);
 
     return res;
 }
 
-int NavigationService::ShowOverlay(uint32_t screen_id) {
+int NavigationService::ShowOverlay(uint32_t screen_id, NavigationDirection direction) {
     k_mutex_lock(&lock_, K_FOREVER);
 
     // Only one overlay is tracked here, while OverlayHost can stack several. Letting
@@ -213,12 +223,12 @@ int NavigationService::ShowOverlay(uint32_t screen_id) {
     if(is_busy)
         return -EBUSY;
 
-    PublishNavigation(NavigationAction::ShowOverlay, NavigationPayloadType::TargetScreenId, screen_id);
+    PublishNavigation(NavigationAction::ShowOverlay, NavigationPayloadType::TargetScreenId, screen_id, direction);
 
     return 0;
 }
 
-int NavigationService::CloseOverlay() {
+int NavigationService::CloseOverlay(NavigationDirection direction) {
     k_mutex_lock(&lock_, K_FOREVER);
     auto closed_screen_id = active_overlay_screen_id_;
     active_overlay_screen_id_.reset();
@@ -227,7 +237,9 @@ int NavigationService::CloseOverlay() {
     if(!closed_screen_id.has_value())
         return -ENOENT;
 
-    PublishNavigation(NavigationAction::CloseOverlay, NavigationPayloadType::TargetScreenId, *closed_screen_id);
+    PublishNavigation(
+        NavigationAction::CloseOverlay, NavigationPayloadType::TargetScreenId, *closed_screen_id, direction
+    );
 
     return 0;
 }

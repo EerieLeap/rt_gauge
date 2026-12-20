@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <new>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -11,6 +12,7 @@
 #include <zephyr/logging/log.h>
 
 #include "utilities/memory/memory_resource_manager.h"
+#include "utilities/memory/scoped_new_resource.h"
 #include "utilities/reflection/caller_name.h"
 
 #include "configuration/cbor/cbor_ui_config/cbor_ui_config.h"
@@ -115,6 +117,18 @@ std::optional<uint32_t> GetPayloadId(const NavigationEventChannel::EventMessage&
     const auto* value = std::get_if<uint32_t>(&it->second);
 
     return value != nullptr ? std::optional<uint32_t>(*value) : std::nullopt;
+}
+
+NavigationDirection GetDirection(const NavigationEventChannel::EventMessage& event) {
+    if(IS_ENABLED(CONFIG_EERIE_LEAP_UI_INSTANT_NAVIGATION))
+        return NavigationDirection::None;
+
+    const auto direction = GetPayloadId(event, NavigationPayloadType::Direction).value_or(0);
+    if(direction > std::to_underlying(NavigationDirection::Down)) {
+        LOG_WRN("Unknown navigation direction %u, switching immediately.", direction);
+        return NavigationDirection::None;
+    }
+    return static_cast<NavigationDirection>(direction);
 }
 
 } // namespace
@@ -336,10 +350,12 @@ void UiController::ConfigureGestures() {
     ui_input_service_->SetGestureMapping(LV_DIR_BOTTOM, NavigationIntent::CloseOverlay);
 
     // A rebuilt configuration may have no overlay left for the swipe to open.
-    if(default_overlay_screen_id_.has_value())
+    if(default_overlay_screen_id_.has_value()) {
         ui_input_service_->SetGestureMapping(LV_DIR_TOP, NavigationIntent::ShowOverlay, *default_overlay_screen_id_);
-    else
+    } else {
         ui_input_service_->SetGestureMapping(LV_DIR_TOP, NavigationIntent::None);
+        LOG_INF("Swipe up disabled: no overlay screen is configured.");
+    }
 }
 
 int UiController::Start() {
@@ -558,19 +574,19 @@ void UiController::OnNavigationChanged(const NavigationEventChannel::EventMessag
             case NavigationAction::ShowGroup:
                 if(auto screen_group_id = GetPayloadId(event, NavigationPayloadType::TargetGroupId);
                     screen_group_id.has_value() && navigation_service_->GetActiveGroupId() == screen_group_id)
-                    ShowGroup(*screen_group_id);
+                    ShowGroup(*screen_group_id, GetDirection(event));
 
                 break;
 
             case NavigationAction::ShowOverlay:
                 if(auto screen_id = GetPayloadId(event, NavigationPayloadType::TargetScreenId);
                     screen_id.has_value() && navigation_service_->GetActiveOverlayId() == screen_id)
-                    ShowOverlay(*screen_id);
+                    ShowOverlay(*screen_id, GetDirection(event));
 
                 break;
 
             case NavigationAction::CloseOverlay:
-                CloseOverlay();
+                CloseOverlay(GetDirection(event));
                 break;
 
             default:
@@ -583,8 +599,8 @@ void UiController::OnNavigationChanged(const NavigationEventChannel::EventMessag
     }
 }
 
-void UiController::ShowGroup(uint32_t screen_group_id) {
-    if(main_view_->SetActiveGroup(screen_group_id) != 0)
+void UiController::ShowGroup(uint32_t screen_group_id, NavigationDirection direction) {
+    if(main_view_->SetActiveGroup(screen_group_id, false, { .direction = direction, .duration_ms = 200 }) != 0)
         LOG_ERR("Failed to show screen group %u.", screen_group_id);
 
     // The view is the source of truth; reconcile the service's optimistic state.
@@ -592,7 +608,7 @@ void UiController::ShowGroup(uint32_t screen_group_id) {
         navigation_service_->SetActiveGroupId(*active_screen_group_id);
 }
 
-void UiController::ShowOverlay(uint32_t screen_id) {
+void UiController::ShowOverlay(uint32_t screen_id, NavigationDirection direction) {
     // Every failure below has to tell navigation, whose overlay state blocks group
     // switching until something closes it. That state clears as the call is made;
     // only the matching Pop() comes back around through the bus.
@@ -611,22 +627,28 @@ void UiController::ShowOverlay(uint32_t screen_id) {
         return;
     }
 
-    // Built fresh on every show: Pop() destroys the group and everything under it.
-    auto screen_group = overlay_host_->CreateGroup(configuration->screen_group_id);
-    auto screen = CreateScreen(configuration, screen_group->GetContainer());
-    if(screen == nullptr) {
-        LOG_ERR("Failed to build overlay screen %u.", screen_id);
+    try {
+        // The widget factories and binding callbacks also use plain new. The base screens stay resident.
+        const ScopedNewResource ext_heap(Mrm::GetExtPmr());
+        auto screen_group = overlay_host_->CreateGroup(configuration->screen_group_id);
+        auto screen = CreateScreen(configuration, screen_group->GetContainer());
+        if(screen == nullptr) {
+            navigation_service_->CloseOverlay();
+            return;
+        }
+
+        screen_group->AddScreen(std::move(screen));
+
+        if(overlay_host_->Push(std::move(screen_group), { .transition = { direction, 180, lv_anim_path_ease_out } })
+            != 0) {
+            LOG_ERR("Failed to show overlay screen %u.", screen_id);
+            navigation_service_->CloseOverlay();
+            return;
+        }
+
+    } catch(const std::bad_alloc&) {
+        LOG_ERR("Not enough memory to mount overlay screen %u.", screen_id);
         navigation_service_->CloseOverlay();
-
-        return;
-    }
-
-    screen_group->AddScreen(std::move(screen));
-
-    if(overlay_host_->Push(std::move(screen_group)) != 0) {
-        LOG_ERR("Failed to show overlay screen %u.", screen_id);
-        navigation_service_->CloseOverlay();
-
         return;
     }
 
@@ -635,10 +657,10 @@ void UiController::ShowOverlay(uint32_t screen_id) {
     RequestSettingsState();
 }
 
-void UiController::CloseOverlay() {
+void UiController::CloseOverlay(NavigationDirection direction) {
     // -ENOENT is expected here: a failed show reconciles by asking navigation to close.
     if(overlay_host_ != nullptr)
-        overlay_host_->Pop();
+        overlay_host_->Pop({ direction, 160, lv_anim_path_ease_in });
 }
 
 std::shared_ptr<NavigationService> UiController::GetNavigationService() const {
@@ -842,8 +864,8 @@ int UiController::ApplyPatchLocked(std::shared_ptr<UiConfiguration> patched, Pat
 
     if(active_overlay.has_value()
         && std::ranges::find(overlays_to_reshow, *active_overlay) != overlays_to_reshow.end()) {
-        navigation_service_->CloseOverlay();
-        navigation_service_->ShowOverlay(*active_overlay);
+        navigation_service_->CloseOverlay(NavigationDirection::None);
+        navigation_service_->ShowOverlay(*active_overlay, NavigationDirection::None);
     }
 
     // A change on an overlay shows only where the overlay is up; an operation that changed nothing on it is 0.
@@ -878,7 +900,7 @@ int UiController::ShowConfiguration(std::shared_ptr<UiConfiguration> configurati
     applied.group = navigation_service_->GetActiveGroupId();
 
     // The rebuild closed the overlay; it comes back through navigation, like any other.
-    if(has_overlay && navigation_service_->ShowOverlay(*overlay) == 0)
+    if(has_overlay && navigation_service_->ShowOverlay(*overlay, NavigationDirection::None) == 0)
         applied.overlay = overlay;
 
     return res;
@@ -913,9 +935,9 @@ UiPreviewError UiController::ShowTarget(const UiPreviewTarget& target, UiPreview
 
         // One overlay at a time: the one up is closed first. The events are delivered in order.
         if(navigation_service_->IsOverlayActive())
-            navigation_service_->CloseOverlay();
+            navigation_service_->CloseOverlay(NavigationDirection::None);
 
-        if(navigation_service_->ShowOverlay(target.id) != 0)
+        if(navigation_service_->ShowOverlay(target.id, NavigationDirection::None) != 0)
             return UiPreviewError::UNKNOWN;
 
         shown.group = navigation_service_->GetActiveGroupId().value_or(configuration_->active_screen_group_id);
@@ -929,9 +951,9 @@ UiPreviewError UiController::ShowTarget(const UiPreviewTarget& target, UiPreview
         return UiPreviewError::NOT_FOUND;
 
     if(navigation_service_->IsOverlayActive())
-        navigation_service_->CloseOverlay();
+        navigation_service_->CloseOverlay(NavigationDirection::None);
 
-    if(navigation_service_->GoToGroup(target.id) != 0)
+    if(navigation_service_->GoToGroup(target.id, NavigationDirection::None) != 0)
         return UiPreviewError::UNKNOWN;
 
     shown.group = target.id;

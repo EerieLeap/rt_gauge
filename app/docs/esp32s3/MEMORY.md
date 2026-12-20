@@ -96,6 +96,16 @@ and it replaces the stock `partitions_0x0_amp_16M` table completely (no APP CPU 
   arrays: every area of a frame renders into its own 64-B-aligned slot of one of them, and the next frame uses the
   other. The 2 MB LVGL pool and the 2.1875 MB SPIRAM heap share PSRAM with the text/rodata copies. The S3 linker
   includes both copies in its overflow check, rounded up to MMU pages.
+- Screen construction uses the SPIRAM heap, not the LVGL pool, for widget property tables. An S3 property entry
+  holds two `ConfigValue`s and takes 88 B; a slider's 32-entry allocation alone would take 2,816 B of the roughly
+  100 KB internal libc arena. The base screens stay resident when an overlay opens, so `UiController` also routes
+  plain `new` during overlay construction and mounting through `ScopedNewResource`. Closing and immediately
+  reopening an overlay frees the exiting tree before constructing its replacement.
+- Transition snapshots are temporary **LVGL pool** allocations. A group switch uses two RGB565 images (868,624 B
+  total); a modal overlay uses one RGB565 backdrop (434,312 B), plus an ARGB8888 image only if the overlay needs
+  clipping (1,302,936 B total). Capture runs on the renderer stack and leaves at least two simple layer buffers
+  in the budget. If the images do not fit, LVGL draws the live views. The compositor blends and swaps directly
+  into the current draw area, not into a third frame buffer. Completion, interruption and rebuild release the images.
 - Code grows the PSRAM in use in steps of 64 KB: the text copy is rounded up to a 64 KB page, rodata starts on the next
   page, and external RAM starts on the page after the rodata. So check both slacks, the text page's and the rodata
   page's (`app/zephyr/zephyr.map`), not only the margin. On 2026-11-10 the production image had 43,712 B of text slack,

@@ -7,10 +7,14 @@
 #include <zephyr/ztest.h>
 
 #include "views/main_view.h"
+#include "views/utilitites/frame.h"
 
 #include "views_test_support.h"
 
+using eerie_leap::domain::ui_domain::models::NavigationDirection;
 using eerie_leap::views::MainView;
+using eerie_leap::views::utilitites::Frame;
+using views_test::AdvanceTransition;
 using views_test::CleanTestDisplay;
 using views_test::EnsureTestDisplay;
 using views_test::FakeScreen;
@@ -181,6 +185,133 @@ ZTEST(main_view, test_an_already_rendered_group_does_not_queue_work) {
     zassert_equal(first->render_count, 1);
 }
 
+ZTEST(main_view, test_slide_waits_for_render_then_fades_in_from_half_width_over_the_current_group) {
+    MainView view;
+    DeferredRenderQueue queue;
+    auto first = AddScreen(view, 0, 0);
+    AddScreen(view, 1, 1);
+    zassert_ok(view.SetActiveGroup(0));
+    zassert_ok(view.Render());
+    view.SetRenderDispatcher(queue.GetDispatcher());
+
+    auto* outgoing = view.GetGroupContainer(0)->GetObject();
+    auto* incoming = view.GetGroupContainer(1)->GetObject();
+    const auto width = lv_display_get_horizontal_resolution(nullptr);
+    zassert_ok(view.SetActiveGroup(1, false, { NavigationDirection::Left, 200, lv_anim_path_linear }));
+    AdvanceTransition(outgoing, 250);
+    zassert_equal(first->deactivated_count, 1);
+    zassert_false(lv_obj_is_hidden(outgoing));
+    zassert_true(lv_obj_is_hidden(incoming));
+
+    queue.RunAll();
+    lv_obj_update_layout(incoming);
+    zassert_equal(lv_obj_get_x(incoming), width / 2);
+    // Not drawn yet, but not hidden from its widgets either: they keep processing from the first frame.
+    zassert_true(lv_obj_get_style_opa_layered(incoming, LV_PART_MAIN) <= LV_OPA_MIN);
+    zassert_true(Frame::IsVisibleInHierarchy(incoming));
+    AdvanceTransition(incoming, 100);
+    zassert_false(lv_obj_is_hidden(outgoing));
+    zassert_false(lv_obj_is_hidden(incoming));
+    zassert_equal(lv_obj_get_x(incoming), width / 4);
+    zassert_within(lv_obj_get_style_opa_layered(incoming, LV_PART_MAIN), 128, 2);
+    zassert_equal(lv_obj_get_x(outgoing), 0);
+    zassert_equal(lv_obj_get_style_opa_layered(outgoing, LV_PART_MAIN), LV_OPA_COVER);
+
+    AdvanceTransition(incoming, 100);
+    zassert_true(lv_obj_is_hidden(outgoing));
+    zassert_equal(lv_obj_get_x(incoming), 0);
+    zassert_equal(lv_obj_get_style_opa_layered(incoming, LV_PART_MAIN), LV_OPA_COVER);
+    zassert_equal(first->deactivated_count, 1);
+
+    zassert_ok(view.SetActiveGroup(0, false, { NavigationDirection::Right, 200 }));
+    lv_obj_update_layout(outgoing);
+    zassert_equal(lv_obj_get_x(outgoing), -(width / 2));
+    zassert_true(lv_obj_get_index(outgoing) > lv_obj_get_index(incoming));
+}
+
+ZTEST(main_view, test_moving_group_blends_its_children_once_and_clips_to_the_panel_shape) {
+    // Keep the ARGB snapshot and the compositing layers within the test display's heap.
+    std::unique_ptr<lv_display_t, decltype(&lv_display_delete)> display(lv_display_create(64, 64), lv_display_delete);
+    zassert_not_null(display);
+    lv_display_set_default(display.get());
+    MainView view;
+    auto first = AddScreen(view, 0, 0);
+    auto second = AddScreen(view, 1, 1);
+    zassert_ok(view.SetActiveGroup(0));
+    zassert_ok(view.Render());
+    lv_obj_set_style_bg_color(first->GetContainer()->GetObject(), lv_color_black(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(first->GetContainer()->GetObject(), LV_OPA_COVER, LV_PART_MAIN);
+    zassert_ok(view.SetActiveGroup(1, false, { NavigationDirection::Left, 200, lv_anim_path_linear }));
+    lv_obj_set_style_bg_color(second->GetContainer()->GetObject(), lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(second->GetContainer()->GetObject(), LV_OPA_COVER, LV_PART_MAIN);
+
+    auto* root = view.GetContainer()->GetObject();
+    AdvanceTransition(root, 100);
+    std::unique_ptr<lv_draw_buf_t, decltype(&lv_draw_buf_destroy)> pixels(
+        lv_snapshot_take(root, LV_COLOR_FORMAT_ARGB8888), lv_draw_buf_destroy
+    );
+    zassert_not_null(pixels);
+    // (22, 4) is inside the stationary circle, but outside the one entering from x = 16.
+    zassert_within(views_test::PixelRow(*pixels, 32)[22].red, 128, 8);
+    if(IS_ENABLED(CONFIG_GAUGE_ROUND_PANEL))
+        zassert_equal(views_test::PixelRow(*pixels, 4)[22].red, 0);
+    else
+        zassert_within(views_test::PixelRow(*pixels, 4)[22].red, 128, 8);
+}
+
+#ifdef CONFIG_GAUGE_TRANSITION_CACHE
+ZTEST(main_view, test_cached_slide_composites_in_panel_byte_order_and_restores_the_live_screen) {
+    views_test::TransitionPanel panel;
+    MainView view;
+    auto first = AddScreen(view, 0, 0);
+    auto second = AddScreen(view, 1, 1);
+    zassert_ok(view.SetActiveGroup(0));
+    zassert_ok(view.Render());
+    lv_obj_set_style_bg_color(first->GetContainer()->GetObject(), lv_color_hex(0xff0000), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(first->GetContainer()->GetObject(), LV_OPA_COVER, LV_PART_MAIN);
+    zassert_ok(view.SetActiveGroup(1, false, { NavigationDirection::Left, 200, lv_anim_path_linear }));
+    auto* entering = second->GetContainer()->GetObject();
+    lv_obj_set_style_bg_color(entering, lv_color_hex(0x0000ff), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(entering, LV_OPA_COVER, LV_PART_MAIN);
+
+    panel.Advance(100);
+    zassert_equal(panel.Pixel(22, 4), 0xf800, "Outside the moving circle");
+    zassert_equal(panel.Pixel(32, 32), 0x780f, "Half red, half blue");
+    lv_obj_set_style_bg_color(entering, lv_color_hex(0x00ff00), LV_PART_MAIN);
+    panel.Advance(50);
+    zassert_equal(panel.Pixel(32, 32), 0x3817, "Still sliding the blue snapshot");
+    panel.Advance(50);
+    zassert_equal(panel.Pixel(32, 32), 0x07e0, "The live screen should show the update");
+    zassert_equal(lv_obj_get_child_count(lv_screen_active()), 1);
+}
+#endif
+
+ZTEST(main_view, test_interrupting_a_slide_settles_it_and_clear_cancels_the_next_one) {
+    MainView view;
+    AddScreen(view, 0, 0);
+    AddScreen(view, 1, 1);
+    AddScreen(view, 2, 2);
+    zassert_ok(view.SetActiveGroup(0));
+    zassert_ok(view.Render());
+    const auto count = lv_anim_count_running();
+
+    zassert_ok(view.SetActiveGroup(1, false, { NavigationDirection::Right, 200 }));
+    auto* middle = view.GetGroupContainer(1)->GetObject();
+    AdvanceTransition(middle, 60);
+    zassert_true(lv_obj_get_x(middle) < 0);
+
+    zassert_ok(view.SetActiveGroup(2, false, { NavigationDirection::Left, 200 }));
+    zassert_true(IsGroupHidden(view, 0));
+    zassert_equal(lv_obj_get_style_translate_x(middle, LV_PART_MAIN), 0);
+    zassert_equal(lv_obj_get_style_opa_layered(middle, LV_PART_MAIN), LV_OPA_COVER);
+    zassert_false(lv_obj_get_style_clip_corner(middle, LV_PART_MAIN));
+    zassert_equal(lv_anim_count_running(), count + 1);
+    view.Clear();
+    zassert_equal(lv_anim_count_running(), count);
+    AdvanceTransition(lv_screen_active(), 250);
+    zassert_false(view.GetActiveGroupId().has_value());
+}
+
 // Two swipes before either render completes: the stale one must not resurface.
 ZTEST(main_view, test_back_to_back_switches_leave_only_the_last_group_visible) {
     MainView view;
@@ -294,6 +425,28 @@ ZTEST(main_view, test_a_failed_deferred_render_rolls_back_to_the_previous_group)
     zassert_equal(first->activated_count, 2);
     zassert_false(IsGroupHidden(view, 0));
     zassert_true(IsGroupHidden(view, 1));
+}
+
+ZTEST(main_view, test_failed_slide_rolls_back_to_the_displayed_group_not_a_skipped_target) {
+    MainView view;
+    DeferredRenderQueue queue;
+    auto first = AddScreen(view, 0, 0);
+    auto skipped = AddScreen(view, 1, 1);
+    AddScreen(view, 2, 2)->FailNextRenders();
+    zassert_ok(view.SetActiveGroup(0));
+    zassert_ok(view.Render());
+    view.SetRenderDispatcher(queue.GetDispatcher());
+
+    zassert_ok(view.SetActiveGroup(1, false, { NavigationDirection::Left, 200 }));
+    zassert_ok(view.SetActiveGroup(2, false, { NavigationDirection::Left, 200 }));
+    queue.RunAll();
+
+    zassert_equal(view.GetActiveGroupId().value(), 0);
+    zassert_false(IsGroupHidden(view, 0));
+    zassert_equal(first->activated_count, 2);
+    zassert_equal(skipped->activated_count, 0);
+    zassert_true(IsGroupHidden(view, 1));
+    zassert_true(IsGroupHidden(view, 2));
 }
 
 // A second switch queued behind the failing one already owns the active state.

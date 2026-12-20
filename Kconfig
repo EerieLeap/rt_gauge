@@ -2,9 +2,17 @@
 
 rsource "drivers/Kconfig"
 
+config GAUGE_ROUND_PANEL
+	bool "Round display panel"
+	default y if BOARD_ESP32S3_TOUCH_AMOLED_1_75
+	help
+	  Clip a moving screen to the circle visible on the panel. A square
+	  resolution alone does not imply a round display.
+
 config GAUGE_ROUND_PANEL_CLIP
 	bool "Skip the corners of full-screen image copies on a round panel"
 	depends on LV_DRAW_SW_ASM_CUSTOM
+	select GAUGE_ROUND_PANEL
 	default n
 	help
 	  A round panel shows only the circle inscribed in its frame buffer, so the corners of a full-screen
@@ -20,3 +28,14 @@ config GAUGE_ROUND_PANEL_CLIP_MARGIN_PX
 	default 2
 	help
 	  Pixels copied on each side of a row beyond the inscribed circle's chord.
+
+config GAUGE_TRANSITION_CACHE
+	bool "Composite round screen transitions from snapshots"
+	depends on GAUGE_ROUND_PANEL_CLIP && LV_COLOR_FORMAT_RGB565_SWAPPED
+	depends on LV_Z_MEM_POOL_SYS_HEAP && SYS_HEAP_RUNTIME_STATS && !LV_Z_USE_OSAL
+	default y
+	select LV_USE_SNAPSHOT
+	help
+	  Draw each screen once during a slide, then blend the visible part
+	  of the moving circle straight into the swapped RGB565 buffer.
+	  If the LVGL heap cannot hold the snapshots, draw the live views.

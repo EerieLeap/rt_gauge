@@ -9,12 +9,14 @@
 
 #include "domain/ui_domain/services/navigation_service.h"
 
+#include "views/animations/view_transition.h"
 #include "views/renderable_base.h"
 #include "views/screens/screen_group.h"
 
 namespace eerie_leap::views {
 
 using eerie_leap::domain::ui_domain::services::NavigationService;
+using eerie_leap::views::animations::ViewTransition;
 using eerie_leap::views::screens::ScreenGroup;
 
 // How one pushed overlay behaves while it is on top.
@@ -27,6 +29,8 @@ struct OverlayOptions {
 
     // 0 leaves the overlay up until something closes it.
     uint32_t auto_close_ms = 0;
+
+    ViewTransition::Settings transition{};
 };
 
 // Hosts transient screens on lv_layer_top(), above every screen group regardless
@@ -40,9 +44,9 @@ struct OverlayOptions {
 // UiController's ScopedLvglLock. The destructor takes the lock itself because it
 // is not reached from that path.
 //
-// Push() takes ownership of the group. Pop() destroys it along with every LVGL
-// object built under it, so a caller must not keep its own reference to a screen
-// it pushed.
+// Push() takes ownership of the group. Pop() removes it from the stack immediately
+// and destroys it when its exit finishes. A caller must not keep its own reference
+// to a screen it pushed.
 //
 // Render() the host once after construction, like MainView: a scrim is styled
 // from the theme it was created under, and only a rendered host is told when
@@ -61,6 +65,8 @@ private:
         Entry(const Entry&) = delete;
         Entry& operator=(const Entry&) = delete;
 
+        void Deactivate(bool keep_visible);
+
         std::shared_ptr<Frame> scrim;
         lv_timer_t* auto_close_timer = nullptr;
 
@@ -70,8 +76,10 @@ private:
 
     std::shared_ptr<NavigationService> navigation_service_;
     std::vector<std::unique_ptr<Entry>> entries_;
+    std::unique_ptr<Entry> closing_;
+    ViewTransition transition_;
 
-    static void ScrimClickedCb(lv_event_t* e);
+    static void ScrimInputCb(lv_event_t* e);
     static void AutoCloseCb(lv_timer_t* timer);
 
     std::shared_ptr<Frame> CreateScrim(bool close_on_tap);
@@ -99,7 +107,7 @@ public:
     std::unique_ptr<ScreenGroup> CreateGroup(uint32_t screen_group_id);
 
     int Push(std::unique_ptr<ScreenGroup> screen_group, const OverlayOptions& options = {});
-    int Pop();
+    int Pop(ViewTransition::Settings transition = {});
 
     // Tears down every overlay without telling NavigationService; the caller owns
     // that state.

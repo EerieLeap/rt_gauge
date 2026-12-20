@@ -53,6 +53,24 @@ static void copy_swap_row(uint16_t* d16, const uint16_t* s16, int32_t n) {
 }
 
 #ifdef CONFIG_GAUGE_ROUND_PANEL_CLIP
+/* Doubled coordinates: include a pixel even if the circle only touches the nearest edge of its row.
+ * The half chord k changes by only a few pixels per row, so a frame costs O(diameter) without square roots. */
+static int32_t half_chord(int32_t y, int32_t h, int32_t diameter, int32_t k) {
+    int32_t a = 2 * y + 1 - h;
+    if(a < 0)
+        a = -a;
+    const int32_t e = a > 1 ? a - 1 : 0;
+    const int32_t v = diameter * diameter - e * e;
+    if(v <= 0)
+        return 0;
+
+    while((2 * k) * (2 * k) < v)
+        k++;
+    while(k > 0 && (2 * (k - 1)) * (2 * (k - 1)) >= v)
+        k--;
+    return k;
+}
+
 /* True for a blit that fills the display's whole active frame buffer, the only one whose corners are not
  * on screen: a layer of the same size (a transform layer, a snapshot) is shown later, scaled or moved. */
 static int is_full_frame_blit(const lv_draw_sw_blend_image_dsc_t* dsc) {
@@ -92,23 +110,7 @@ int gauge_blend_rgb565_to_rgb565_swapped(struct _lv_draw_sw_blend_image_dsc_t* d
 
 #ifdef CONFIG_GAUGE_ROUND_PANEL_CLIP
         if(clip) {
-            /* Doubled coordinates: a is the distance from the circle's centre to the row's centre, e the one
-             * to the row's nearest edge (a pixel the circle only touches at that edge is still copied). */
-            int32_t a = 2 * y + 1 - h;
-            if(a < 0)
-                a = -a;
-            const int32_t e = a > 1 ? a - 1 : 0;
-            const int32_t v = diameter * diameter - e * e;
-            if(v <= 0) {
-                k = 0;
-            } else {
-                /* k: the smallest integer with (2k)^2 >= v; it moves by one pixel or two a row, so
-                 * the loops cost about the diameter over a frame, with no square root. */
-                while((2 * k) * (2 * k) < v)
-                    k++;
-                while(k > 0 && (2 * (k - 1)) * (2 * (k - 1)) >= v)
-                    k--;
-            }
+            k = half_chord(y, h, diameter, k);
             from = (w - 2 * (k + CONFIG_GAUGE_ROUND_PANEL_CLIP_MARGIN_PX)) / 2;
             if(from < 0)
                 from = 0;
@@ -134,3 +136,101 @@ int gauge_blend_rgb565_to_rgb565_swapped(struct _lv_draw_sw_blend_image_dsc_t* d
     }
     return LV_RESULT_OK;
 }
+
+#ifdef CONFIG_GAUGE_TRANSITION_CACHE
+static inline uint16_t dim_pixel(uint16_t pixel, uint32_t shade, uint8_t opacity) {
+    uint16_t result = 0;
+    LV_COLOR_MIX_16_TO_16_PREPARED(result, shade, pixel, opacity);
+    return result;
+}
+
+static void backdrop_span(uint16_t* dest, const uint16_t* base, int32_t n, uint32_t shade, uint8_t opacity) {
+    if(opacity != 0) {
+        for(int32_t i = 0; i < n; i++) {
+            const uint16_t color = dim_pixel(base[i], shade, opacity);
+            dest[i] = SWAP16(color);
+        }
+    } else if((((uintptr_t)dest ^ (uintptr_t)base) & 2) == 0) {
+        copy_swap_row(dest, base, n);
+    } else {
+        for(int32_t i = 0; i < n; i++)
+            dest[i] = SWAP16(base[i]);
+    }
+}
+
+/* The opaque image is the first draw on the display layer. Blend and swap while both source rows are hot,
+ * rather than painting the background and then reading it back to apply a layer and its circular mask. */
+int gauge_draw_transition(
+    lv_layer_t* layer,
+    const lv_draw_buf_t* background,
+    const lv_draw_buf_t* moving,
+    int32_t dx,
+    int32_t dy,
+    uint8_t opacity,
+    uint16_t shade
+) {
+    if(layer->parent
+        || layer->draw_task_head
+        || !layer->draw_buf
+        || layer->draw_buf != lv_display_get_buf_active(layer->display)
+        || layer->color_format != LV_COLOR_FORMAT_RGB565_SWAPPED)
+        return LV_RESULT_INVALID;
+
+    const lv_area_t* clip = &layer->_clip_area;
+    const int32_t diameter = (int32_t)background->header.w;
+    if(clip->x1 < 0 || clip->y1 < 0 || clip->x2 >= diameter || clip->y2 >= diameter)
+        return LV_RESULT_INVALID;
+
+    const int overlay = !moving || moving->header.cf == LV_COLOR_FORMAT_ARGB8888;
+    const uint32_t shade_prepared = LV_COLOR_MIX_16_PREPARE(shade);
+    const uint8_t dim = overlay ? opacity : 0;
+    int32_t panel_k = 0;
+    int32_t moving_k = 0;
+    for(int32_t y = clip->y1; y <= clip->y2; y++) {
+        panel_k = half_chord(y, diameter, diameter, panel_k);
+        const int32_t margin = diameter / 2 - panel_k - CONFIG_GAUGE_ROUND_PANEL_CLIP_MARGIN_PX;
+        const int32_t left = LV_MAX(clip->x1, margin);
+        const int32_t end = LV_MIN(clip->x2 + 1, diameter - margin);
+        if(left >= end)
+            continue;
+
+        const int32_t src_y = y - dy;
+        int32_t first = end;
+        int32_t last = end;
+        if(moving && src_y >= 0 && src_y < diameter) {
+            moving_k = half_chord(src_y, diameter, diameter, moving_k);
+            const int32_t center = dx + diameter / 2;
+            first = LV_CLAMP(left, center - moving_k, end);
+            last = LV_CLAMP(first, center + moving_k, end);
+        }
+
+        uint16_t* dest = lv_draw_buf_goto_xy(layer->draw_buf, left - layer->buf_area.x1, y - layer->buf_area.y1);
+        const uint16_t* base = lv_draw_buf_goto_xy(background, left, y);
+        if(first > left)
+            backdrop_span(dest, base, first - left, shade_prepared, dim);
+        if(last < end)
+            backdrop_span(dest + (last - left), base + (last - left), end - last, shade_prepared, dim);
+        if(first == last)
+            continue;
+
+        dest += first - left;
+        base += first - left;
+        if(overlay) {
+            const lv_color32_t* src = lv_draw_buf_goto_xy(moving, first - dx, src_y);
+            for(int32_t i = 0; i < last - first; i++) {
+                uint16_t mixed = dim_pixel(base[i], shade_prepared, opacity);
+                if(src[i].alpha != 0)
+                    mixed = lv_color_16_16_mix_inlined(LV_COLOR_24_TO_16((const uint8_t*)&src[i]), mixed, src[i].alpha);
+                dest[i] = SWAP16(mixed);
+            }
+        } else {
+            const uint16_t* src = lv_draw_buf_goto_xy(moving, first - dx, src_y);
+            for(int32_t i = 0; i < last - first; i++) {
+                const uint16_t mixed = lv_color_16_16_mix_inlined(src[i], base[i], opacity);
+                dest[i] = SWAP16(mixed);
+            }
+        }
+    }
+    return LV_RESULT_OK;
+}
+#endif

@@ -18,6 +18,7 @@ using eerie_leap::domain::ui_domain::event_bus::NavigationEventChannel;
 using eerie_leap::domain::ui_domain::event_bus::NavigationEventType;
 using eerie_leap::domain::ui_domain::event_bus::NavigationPayloadType;
 using eerie_leap::domain::ui_domain::models::NavigationAction;
+using eerie_leap::domain::ui_domain::models::NavigationDirection;
 using eerie_leap::domain::ui_domain::models::NavigationIntent;
 using eerie_leap::domain::ui_domain::services::NavigationService;
 using eerie_leap::subsys::event_bus::AnySubscription;
@@ -83,6 +84,9 @@ public:
     [[nodiscard]] const std::vector<NavigationAction>& Actions() const {
         return actions_;
     }
+    [[nodiscard]] NavigationDirection Direction() const {
+        return direction_;
+    }
     [[nodiscard]] const std::vector<uint32_t>& TargetGroupIds() const {
         return target_group_ids_;
     }
@@ -92,6 +96,7 @@ public:
 
 private:
     k_sem delivered_{};
+    NavigationDirection direction_ = NavigationDirection::None;
     std::vector<NavigationAction> actions_;
     std::vector<uint32_t> target_group_ids_;
     std::vector<uint32_t> target_screen_ids_;
@@ -100,6 +105,10 @@ private:
     AnySubscription subscription_;
 
     void Record(const NavigationEventChannel::EventMessage& event) {
+        if(const auto* it = event.payload.find(NavigationPayloadType::Direction); it != event.payload.end())
+            if(const auto* direction = std::get_if<uint32_t>(&it->second))
+                direction_ = static_cast<NavigationDirection>(*direction);
+
         if(const auto* it = event.payload.find(NavigationPayloadType::Action); it != event.payload.end())
             if(const auto* action = std::get_if<uint32_t>(&it->second))
                 actions_.push_back(static_cast<NavigationAction>(*action));
@@ -161,6 +170,23 @@ ZTEST(navigation_service, test_Previous_wraps_around_to_the_last_group) {
 
     zassert_equal(service.Previous(), 0);
     zassert_equal(ActiveGroupId(service), 2U);
+}
+
+ZTEST(navigation_service, test_two_groups_can_reach_the_same_target_in_either_direction) {
+    NavigationService service;
+    NavigationProbe probe;
+    Configure(service, { 2, 7 }, 7);
+
+    zassert_ok(service.Next());
+    zassert_true(probe.WaitForEvent());
+    zassert_equal(probe.TargetGroupIds().back(), 2U);
+    zassert_equal(probe.Direction(), NavigationDirection::Left);
+
+    service.SetActiveGroupId(7);
+    zassert_ok(service.Previous());
+    zassert_true(probe.WaitForEvent());
+    zassert_equal(probe.TargetGroupIds().back(), 2U);
+    zassert_equal(probe.Direction(), NavigationDirection::Right);
 }
 
 ZTEST(navigation_service, test_the_groups_are_ordered_by_id_not_by_insertion) {
@@ -454,9 +480,11 @@ ZTEST(navigation_service, test_the_overlay_transitions_publish_the_target_screen
 
     zassert_equal(service.ShowOverlay(42), 0);
     zassert_true(probe.WaitForEvent(), "ShowOverlay was not dispatched.");
+    zassert_equal(probe.Direction(), NavigationDirection::Up);
 
     zassert_equal(service.CloseOverlay(), 0);
     zassert_true(probe.WaitForEvent(), "CloseOverlay was not dispatched.");
+    zassert_equal(probe.Direction(), NavigationDirection::Down);
 
     zassert_equal(probe.Count(), 2U);
     zassert_equal(probe.Actions().front(), NavigationAction::ShowOverlay);

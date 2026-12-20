@@ -24,6 +24,7 @@
 
 #include "domain/ui_domain/configuration/ui_configuration_manager.h"
 #include "domain/ui_domain/event_bus/navigation_event_channel.h"
+#include "domain/ui_domain/models/navigation_intent.h"
 #include "domain/ui_domain/models/screen_configuration.h"
 #include "domain/ui_domain/models/ui_configuration.h"
 #include "domain/ui_domain/services/navigation_service.h"
@@ -53,6 +54,7 @@ using eerie_leap::domain::configuration_domain::services::ConfigurationService;
 
 using eerie_leap::domain::ui_domain::configuration::UiConfigurationManager;
 using eerie_leap::domain::ui_domain::event_bus::NavigationEventChannel;
+using eerie_leap::domain::ui_domain::models::NavigationDirection;
 using eerie_leap::domain::ui_domain::models::ScreenConfiguration;
 using eerie_leap::domain::ui_domain::models::UiConfiguration;
 using eerie_leap::domain::ui_domain::services::NavigationService;
@@ -132,7 +134,7 @@ private:
     WidgetContext widget_context_;
     std::shared_ptr<UiConfiguration> configuration_;
 
-    // What a swipe-down opens, resolved from the configured overlays.
+    // What a swipe up opens, resolved from the configured overlays.
     std::optional<uint32_t> default_overlay_screen_id_;
 
     AnySubscription navigation_subscription_;
@@ -209,9 +211,9 @@ private:
 
     void SubscribeToNavigation();
     void OnNavigationChanged(const NavigationEventChannel::EventMessage& event);
-    void ShowGroup(uint32_t screen_group_id);
-    void ShowOverlay(uint32_t screen_id);
-    void CloseOverlay();
+    void ShowGroup(uint32_t screen_group_id, NavigationDirection direction);
+    void ShowOverlay(uint32_t screen_id, NavigationDirection direction);
+    void CloseOverlay(NavigationDirection direction);
     void ConfigureGestures();
 
 public:

@@ -12,6 +12,7 @@
 
 namespace eerie_leap::domain::ui_domain::services {
 
+using eerie_leap::domain::ui_domain::models::NavigationDirection;
 using eerie_leap::domain::ui_domain::models::NavigationIntent;
 
 class NavigationService {
@@ -32,7 +33,7 @@ private:
     std::optional<uint32_t> PeekHistory() const;
     void PopHistory();
     int RequestGroup(uint32_t screen_group_id, bool record_history, std::optional<uint32_t>& screen_group_to_publish);
-    static void PublishGroup(const std::optional<uint32_t>& screen_group_to_publish);
+    static void PublishGroup(const std::optional<uint32_t>& screen_group_to_publish, NavigationDirection direction);
     std::optional<size_t> GetActiveIndex() const;
 
 public:
@@ -50,12 +51,12 @@ public:
     void SetGroupIds(std::vector<uint32_t> screen_group_ids);
     void SetActiveGroupId(uint32_t screen_group_id);
 
-    int GoToGroup(uint32_t screen_group_id);
+    int GoToGroup(uint32_t screen_group_id, NavigationDirection direction = NavigationDirection::Left);
     int Next();
     int Previous();
     int Back();
-    int ShowOverlay(uint32_t screen_id);
-    int CloseOverlay();
+    int ShowOverlay(uint32_t screen_id, NavigationDirection direction = NavigationDirection::Up);
+    int CloseOverlay(NavigationDirection direction = NavigationDirection::Down);
 
     int Handle(NavigationIntent intent, uint32_t argument = 0);
 

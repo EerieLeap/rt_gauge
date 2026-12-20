@@ -4,6 +4,7 @@
 
 #include "domain/ui_domain/utilities/widget_property_validator.h"
 #include "subsys/threading/scoped_mutex.h"
+#include "utilities/memory/memory_resource_manager.h"
 
 #include "widget_property_store.h"
 
@@ -11,10 +12,12 @@ namespace eerie_leap::views::widgets {
 
 using eerie_leap::domain::ui_domain::utilities::WidgetPropertyValidator;
 using eerie_leap::subsys::threading::ScopedMutex;
+using eerie_leap::utilities::memory::Mrm;
 using eerie_leap::utilities::type::Color;
 using eerie_leap::views::utilities::LvglColor;
 
-WidgetPropertyStore::WidgetPropertyStore() {
+WidgetPropertyStore::WidgetPropertyStore() :
+    entries_(Mrm::GetExtPmr()) {
     k_mutex_init(&lock_);
 }
 

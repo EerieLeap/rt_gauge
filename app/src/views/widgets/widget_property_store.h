@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory_resource>
 #include <optional>
 #include <vector>
 
@@ -40,8 +41,8 @@ private:
         ConfigValue default_value;
     };
 
-    // A widget declares roughly ten properties, so a scan beats hashing and allocates once.
-    std::vector<Entry> entries_;
+    // Each entry holds two ConfigValues. Keep the table off the small internal libc heap.
+    std::pmr::vector<Entry> entries_;
     using ColorCache = std::array<
         std::optional<eerie_leap::utilities::type::Color>,
         eerie_leap::domain::ui_domain::utilities::WidgetPropertyValidator::COLOR_PROPERTIES.size()>;

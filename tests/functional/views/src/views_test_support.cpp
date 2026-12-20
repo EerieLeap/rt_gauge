@@ -79,6 +79,30 @@ void CleanTestDisplay(void* /*fixture*/) {
         lv_obj_clean(lv_screen_active());
 }
 
+#ifdef CONFIG_GAUGE_TRANSITION_CACHE
+TransitionPanel::TransitionPanel() :
+    pixels_(64 * 64 * 2),
+    display_(lv_display_create(64, 64), lv_display_delete) {
+    zassert_not_null(display_);
+    lv_display_set_default(display_.get());
+    lv_display_set_color_format(display_.get(), LV_COLOR_FORMAT_RGB565_SWAPPED);
+    lv_display_set_buffers(display_.get(), pixels_.data(), nullptr, pixels_.size(), LV_DISPLAY_RENDER_MODE_FULL);
+    lv_display_set_flush_cb(display_.get(), [](lv_display_t* disp, const lv_area_t*, uint8_t*) {
+        lv_display_flush_ready(disp);
+    });
+}
+
+void TransitionPanel::Advance(uint32_t elapsed_ms) const {
+    AdvanceTransition(lv_screen_active(), elapsed_ms);
+    lv_refr_now(display_.get());
+}
+
+int TransitionPanel::Pixel(int x, int y) const {
+    const auto index = 2 * (y * 64 + x);
+    return (pixels_[index] << 8) | pixels_[index + 1];
+}
+#endif
+
 int32_t OnLvglScale(float value, float range_start, float range_end) {
     return static_cast<int32_t>(std::lround(
         (value - range_start) / (range_end - range_start)

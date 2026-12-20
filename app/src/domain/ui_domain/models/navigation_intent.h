@@ -23,4 +23,13 @@ enum class NavigationAction : uint32_t {
     CloseOverlay
 };
 
+// Direction of motion, not the relative order of the target and source IDs.
+enum class NavigationDirection : uint32_t {
+    None = 0,
+    Left,
+    Right,
+    Up,
+    Down
+};
+
 } // namespace eerie_leap::domain::ui_domain::models

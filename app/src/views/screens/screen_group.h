@@ -50,7 +50,8 @@ public:
     bool IsRendered() const;
 
     void Activate();
-    void Deactivate();
+    // Stop widget processing and input immediately, even when the group still has to slide out.
+    void Deactivate(bool keep_visible = false);
 
     bool IsActivated() const;
 };

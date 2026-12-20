@@ -33,6 +33,70 @@ void EnsureTestDisplay();
 // children of the active screen.
 void CleanTestDisplay(void* fixture);
 
+// The views suite wraps lv_anim_start to exercise allocation failures.
+void FailNextAnimationStart();
+
+// Advance the headless display's animation clock and resolve translations into actual coordinates.
+inline void AdvanceTransition(lv_obj_t* root, uint32_t elapsed_ms) {
+    lv_tick_inc(elapsed_ms);
+    lv_anim_refr_now();
+    lv_obj_update_layout(root);
+}
+
+#ifdef CONFIG_GAUGE_TRANSITION_CACHE
+// A small round panel leaves room for both snapshots in the suite's 128 KiB LVGL heap.
+class TransitionPanel {
+private:
+    std::vector<uint8_t> pixels_;
+    std::unique_ptr<lv_display_t, decltype(&lv_display_delete)> display_;
+
+public:
+    TransitionPanel();
+    void Advance(uint32_t elapsed_ms) const;
+    int Pixel(int x, int y) const;
+};
+#endif
+
+class Pointer {
+    lv_indev_t* device_ = lv_indev_create();
+    lv_point_t point_{};
+    lv_indev_state_t state_ = LV_INDEV_STATE_RELEASED;
+
+    static void Read(lv_indev_t* device, lv_indev_data_t* data) {
+        auto* self = static_cast<Pointer*>(lv_indev_get_user_data(device));
+        data->point = self->point_;
+        data->state = self->state_;
+    }
+
+public:
+    Pointer() {
+        lv_indev_set_type(device_, LV_INDEV_TYPE_POINTER);
+        lv_indev_set_display(device_, lv_display_get_default());
+        lv_indev_set_mode(device_, LV_INDEV_MODE_EVENT);
+        lv_indev_set_user_data(device_, this);
+        lv_indev_set_read_cb(device_, Read);
+        lv_indev_set_gesture_min_velocity(device_, 3);
+        lv_indev_set_gesture_min_distance(device_, 5);
+    }
+
+    ~Pointer() {
+        lv_indev_delete(device_);
+    }
+    Pointer(const Pointer&) = delete;
+    Pointer& operator=(const Pointer&) = delete;
+
+    void Send(int column, int row, lv_indev_state_t state) {
+        point_ = { column, row };
+        state_ = state;
+        lv_indev_read(device_);
+    }
+
+    void Click(int column, int row) {
+        Send(column, row, LV_INDEV_STATE_PRESSED);
+        Send(column, row, LV_INDEV_STATE_RELEASED);
+    }
+};
+
 // The position of a value in its range on the scale that a bar or an arc takes (IndicatorBase::LVGL_VALUE_SCALE), as
 // lv_bar_get_value() and lv_arc_get_value() report it. The default range is 0..100.
 int32_t OnLvglScale(float value, float range_start = 0.0F, float range_end = 100.0F);

@@ -170,18 +170,18 @@ void ScreenGroup::ApplyActivation() {
     is_activated_ = true;
 }
 
-void ScreenGroup::Deactivate() {
+void ScreenGroup::Deactivate(bool keep_visible) {
     ScopedLvglLock lvgl_guard;
     is_activation_requested_ = false;
 
-    if(!is_activated_)
-        return;
+    if(is_activated_) {
+        for(const auto& screen : screens_)
+            screen->OnDeactivated();
+        is_activated_ = false;
+    }
 
-    for(const auto& screen : screens_)
-        screen->OnDeactivated();
-
-    lv_obj_set_hidden(container_->GetObject(), true);
-    is_activated_ = false;
+    if(!keep_visible)
+        lv_obj_set_hidden(container_->GetObject(), true);
 }
 
 bool ScreenGroup::IsActivated() const {

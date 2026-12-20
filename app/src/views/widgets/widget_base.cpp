@@ -665,8 +665,6 @@ void WidgetBase::Configure(std::shared_ptr<WidgetConfiguration> configuration) {
 
     RegisterProperties(*properties_);
 
-    const auto supported = GetSupportedProperties();
-
     if(grid_layout_.has_value())
         RegisterLayoutProperties(*properties_);
 
@@ -675,7 +673,7 @@ void WidgetBase::Configure(std::shared_ptr<WidgetConfiguration> configuration) {
         if(WidgetPropertyValidator::IsStructuralProperty(type) || WidgetPropertyValidator::IsLayoutProperty(type))
             continue;
 
-        if(!properties_->Set(type, value) && std::ranges::find(supported, type) == supported.end())
+        if(!properties_->Set(type, value) && !properties_->IsRegistered(type))
             LOG_WRN("Widget %u does not support property %u.", id_, static_cast<unsigned>(type));
     }
 

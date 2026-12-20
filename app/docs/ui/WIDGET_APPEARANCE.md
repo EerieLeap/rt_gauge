@@ -191,10 +191,41 @@ Binding a logging signal to requested enablement requires an explicit binding;
 existing logging visibility/default screens are not automatically migrated.
 
 Only one generic effect runs per widget owner, alongside independent value
-smoothing. Screen animations/transitions, stacking, custom easing, direction,
-and phase synchronization are not supported. Whole-layer rotation and
+smoothing. Stacking widget effects, custom easing, direction, and phase
+synchronization are not supported. Whole-layer rotation and
 fade require temporary composition buffers; hardware capacity and frame rate
 must be measured for the intended widget sizes and simultaneous effects.
+
+## Navigation transitions
+
+Navigation moves a whole screen group, not its individual widgets. Next and
+Go To slide left, Previous and Back slide right (200 ms), including when
+wrapping around. The current group stays still while the incoming one starts
+half a display width away, completely transparent, and slides to the center
+at full opacity. On a round panel (`CONFIG_GAUGE_ROUND_PANEL`, including the
+1.75-inch AMOLED) the moving content is clipped to a circle. At rest the panel
+itself hides the corners.
+
+Swipe up opens the configured overlay with the lowest screen ID. It slides up
+the full display height (180 ms); swipe down closes it (160 ms). The stationary
+modal scrim fades with it and only accepts dismissal taps that start after the
+slide finishes. These are timed transitions after a gesture or button action,
+not finger tracking.
+
+The outgoing controls stop processing immediately. Their group stays visible
+until the destination has rendered and the slide ends. An overlay closed
+midway through opening slides back from its current position. Startup,
+configuration rebuilds and editor target changes are instant. Set
+`CONFIG_EERIE_LEAP_UI_INSTANT_NAVIGATION=y` to skip navigation transitions
+without changing widget animations or smoothing.
+
+On the 1.75-inch AMOLED, `CONFIG_GAUGE_TRANSITION_CACHE` draws a screen once
+and slides its pixels instead of redrawing the widgets and masking the corners
+on each frame. Readings continue to arrive; the live view shows the latest
+values when the slide ends. Overlay controls that fit inside the circle stay
+live over a cached, dimmed background. Stacked and non-modal overlays, other
+display formats and low-memory transitions use the ordinary LVGL rendering
+path. See [S3 display memory](../esp32s3/MEMORY.md#s3-display-memory).
 
 ## Fonts
 

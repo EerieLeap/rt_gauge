@@ -357,9 +357,8 @@ void ReadTouch(lv_indev_t* indev, lv_indev_data_t* data) {
     data->state = touch->state;
 }
 
-// Drags a finger down the middle of the display, further than LVGL's gesture limit, and lifts it. False if there was
-// no input device to do it with.
-bool SwipeDown() {
+// Drag further than LVGL's gesture limit and lift the finger.
+bool SwipeVertical(lv_dir_t direction) {
     constexpr int32_t STEP_PX = 20;
     constexpr int32_t STEPS = 6;
 
@@ -385,7 +384,8 @@ bool SwipeDown() {
 
     touch.state = LV_INDEV_STATE_PRESSED;
     for(int32_t step = 0; step <= STEPS; ++step) {
-        touch.point = { .x = x, .y = top + (step * STEP_PX) };
+        const int32_t offset = (direction == LV_DIR_TOP ? STEPS - step : step) * STEP_PX;
+        touch.point = { .x = x, .y = top + offset };
         lv_indev_read(indev);
     }
 
@@ -821,13 +821,23 @@ ZTEST(ui_controller, test_closing_with_no_overlay_open_is_refused) {
     zassert_true(Navigation().GetActiveGroupId().has_value());
 }
 
-// An overlay is drawn on the top layer, apart from the screen groups, so its swipes have to be taken there.
-ZTEST(ui_controller, test_a_swipe_down_on_an_overlay_closes_it) {
-    zassert_equal(Navigation().ShowOverlay(CONFIGURED_OVERLAY_ID), 0);
+ZTEST(ui_controller, test_swipe_up_shows_the_overlay_and_swipe_down_closes_it) {
+    zassert_true(SwipeVertical(LV_DIR_TOP));
     k_msleep(SETTLE_MS);
-    zassert_true(Navigation().IsOverlayActive());
+    zassert_true(Navigation().GetActiveOverlayId() == CONFIGURED_OVERLAY_ID);
 
-    zassert_true(SwipeDown(), "Expected an input device to swipe with.");
+    // Check the actual top layer, not just the navigation service's optimistic selection.
+    {
+        ScopedLvglLock lvgl_guard;
+        auto* host = lv_obj_get_child(lv_layer_top(), 0);
+        zassert_not_null(host);
+        auto* group = lv_obj_get_child(host, -1);
+        zassert_not_null(group);
+        zassert_true(lv_obj_is_visible(group));
+        zassert_equal(lv_obj_get_y(group), 0);
+    }
+
+    zassert_true(SwipeVertical(LV_DIR_BOTTOM));
     k_msleep(SETTLE_MS);
 
     zassert_false(Navigation().IsOverlayActive(), "Expected the swipe to close the overlay.");

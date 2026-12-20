@@ -113,15 +113,19 @@ void MainView::PruneEmptyGroups() {
 void MainView::Clear() {
     ScopedLvglLock lvgl_guard;
 
+    transition_.Finish();
     // A group tells its widgets they stop, then its objects go with it.
     for(const auto& [screen_group_id, screen_group] : screen_groups_)
         screen_group->Deactivate();
 
+    displayed_group_.reset();
     screen_groups_.clear();
     active_screen_group_id_.reset();
 }
 
-int MainView::SetActiveGroup(uint32_t screen_group_id, bool render_inline) {
+int MainView::SetActiveGroup(uint32_t screen_group_id, bool render_inline, ViewTransition::Settings transition) {
+    ScopedLvglLock lvgl_guard;
+
     const auto it = screen_groups_.find(screen_group_id);
     if(it == screen_groups_.end()) {
         LOG_WRN("Screen group %u is not configured.", screen_group_id);
@@ -137,35 +141,23 @@ int MainView::SetActiveGroup(uint32_t screen_group_id, bool render_inline) {
     if(active_screen_group_id_ == screen_group_id)
         return 0;
 
-    std::shared_ptr<ScreenGroup> previous_screen_group = nullptr;
-    if(active_screen_group_id_.has_value()) {
-        const auto previous = screen_groups_.find(*active_screen_group_id_);
-        if(previous != screen_groups_.end())
-            previous_screen_group = previous->second;
-    }
+    transition_.Finish();
+    if(displayed_group_ != nullptr)
+        displayed_group_->Deactivate(true);
 
-    if(previous_screen_group != nullptr)
-        previous_screen_group->Deactivate();
-
+    active_screen_group_id_ = screen_group_id;
+    pending_transition_ = transition;
     const auto& screen_group = it->second;
 
-    // Recorded now, applied by the group as soon as it is rendered.
-    screen_group->Activate();
-    active_screen_group_id_ = screen_group_id;
-
-    if(screen_group->IsRendered())
-        return 0;
-
-    if(render_dispatcher_ != nullptr && !render_inline) {
+    if(!screen_group->IsRendered() && render_dispatcher_ != nullptr && !render_inline) {
         // Capturing `this` is safe because the dispatcher's work queue is drained
         // and stopped before this view is destroyed.
         //
-        // The groups are held weakly: the work queue keeps a finished task, and so its captures, until it
+        // The group is held weakly: the work queue keeps a finished task, and so its captures, until it
         // prunes it on a later Run() without the LVGL lock, and a group that outlived Clear() that way would be
         // destroyed there, taking the LVGL lock under the queue's own.
-        render_dispatcher_([this, deferred_screen_group = std::weak_ptr<ScreenGroup>(screen_group),
-                               deferred_previous_screen_group = std::weak_ptr<ScreenGroup>(previous_screen_group)] {
-            ScopedLvglLock lvgl_guard;
+        render_dispatcher_([this, deferred_screen_group = std::weak_ptr<ScreenGroup>(screen_group)] {
+            ScopedLvglLock render_guard;
 
             // Taken under the lock, and released before it: a group dropped by Clear() while this waited is
             // gone, and rendering it would draw a group that is no longer part of the view.
@@ -177,40 +169,43 @@ int MainView::SetActiveGroup(uint32_t screen_group_id, bool render_inline) {
             if(current == screen_groups_.end() || current->second != group)
                 return;
 
-            RenderGroupOrRollBack(group, deferred_previous_screen_group.lock());
+            RenderGroupOrRollBack(group);
         });
 
         return 0;
     }
 
-    return RenderGroupOrRollBack(screen_group, previous_screen_group);
+    return RenderGroupOrRollBack(screen_group);
 }
 
-int MainView::RenderGroupOrRollBack(
-    const std::shared_ptr<ScreenGroup>& screen_group,
-    const std::shared_ptr<ScreenGroup>& previous_screen_group
-) {
-
+int MainView::RenderGroupOrRollBack(const std::shared_ptr<ScreenGroup>& screen_group) {
     const int res = screen_group->EnsureRendered();
-    if(res == 0)
-        return 0;
+    if(res != 0)
+        LOG_ERR("Failed to render screen group %u. Error: %d.", screen_group->GetGroupId(), res);
 
-    LOG_ERR("Failed to render screen group %u. Error: %d.", screen_group->GetGroupId(), res);
-
-    // A later switch already moved on; that one owns the active state now.
+    // A superseded render may warm the cache, but must never start a transition.
     if(active_screen_group_id_ != screen_group->GetGroupId())
         return res;
 
-    screen_group->Deactivate();
+    if(res != 0) {
+        active_screen_group_id_.reset();
+        if(displayed_group_ != nullptr) {
+            active_screen_group_id_ = displayed_group_->GetGroupId();
+            displayed_group_->Activate();
+        }
+        return res;
+    }
 
-    active_screen_group_id_ = previous_screen_group != nullptr
-        ? std::optional<uint32_t>(previous_screen_group->GetGroupId())
-        : std::nullopt;
-
-    if(previous_screen_group != nullptr)
-        previous_screen_group->Activate();
-
-    return res;
+    screen_group->Activate();
+    if(displayed_group_ != nullptr && displayed_group_ != screen_group) {
+        transition_.Start(
+            pending_transition_,
+            { .incoming = screen_group->GetContainer()->GetObject(),
+                .outgoing = displayed_group_->GetContainer()->GetObject() }
+        );
+    }
+    displayed_group_ = screen_group;
+    return 0;
 }
 
 std::optional<uint32_t> MainView::GetActiveGroupId() const {
@@ -284,6 +279,7 @@ int MainView::DoRender() {
         return res;
 
     it->second->Activate();
+    displayed_group_ = it->second;
 
     // RenderCenterCrossHelperGuides(container_->GetObject());
 

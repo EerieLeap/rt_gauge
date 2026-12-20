@@ -21,23 +21,24 @@ using eerie_leap::domain::ui_domain::ScopedLvglLock;
 LOG_MODULE_REGISTER(overlay_host_logger);
 
 OverlayHost::Entry::~Entry() {
-    // First: LVGL runs it from the renderer thread and it would reach a host that
-    // no longer has this overlay.
+    Deactivate(false);
+}
+
+void OverlayHost::Entry::Deactivate(bool keep_visible) {
+    // An exiting entry is no longer on the stack where AutoCloseCb would clear this pointer.
     if(auto_close_timer != nullptr)
-        lv_timer_delete(auto_close_timer);
+        lv_timer_delete(std::exchange(auto_close_timer, nullptr));
 
     // Teardown also runs on the push failure path, so it may not throw its way out.
     if(screen_group != nullptr) {
         try {
-            screen_group->Deactivate();
+            screen_group->Deactivate(keep_visible);
         } catch(const std::exception& e) {
             LOG_ERR("Failed to deactivate an overlay group. %s", e.what());
         } catch(...) {
             LOG_ERR("Failed to deactivate an overlay group.");
         }
     }
-
-    // screen_group and scrim follow, each taking its LVGL objects with it.
 }
 
 OverlayHost::OverlayHost(std::shared_ptr<NavigationService> navigation_service) :
@@ -64,6 +65,10 @@ OverlayHost::~OverlayHost() {
 }
 
 std::unique_ptr<ScreenGroup> OverlayHost::CreateGroup(uint32_t screen_group_id) {
+    // Waiting until Push would keep two complete widget trees alive during a quick reopen.
+    if(closing_ != nullptr)
+        transition_.Finish();
+
     return std::make_unique<ScreenGroup>(screen_group_id, container_);
 }
 
@@ -76,6 +81,7 @@ int OverlayHost::Push(std::unique_ptr<ScreenGroup> screen_group, const OverlayOp
         return -ENOSPC;
     }
 
+    transition_.Finish();
     auto entry = std::make_unique<Entry>();
     entry->screen_group = std::move(screen_group);
 
@@ -96,6 +102,13 @@ int OverlayHost::Push(std::unique_ptr<ScreenGroup> screen_group, const OverlayOp
 
     entries_.push_back(std::move(entry));
     UpdateVisibility();
+
+    const auto& top = entries_.back();
+    transition_.Start(
+        options.transition,
+        { .incoming = top->screen_group->GetContainer()->GetObject(),
+            .scrim = top->scrim != nullptr ? top->scrim->GetObject() : nullptr }
+    );
 
     return 0;
 }
@@ -127,19 +140,36 @@ int OverlayHost::Mount(Entry& entry, const OverlayOptions& options) {
     return 0;
 }
 
-int OverlayHost::Pop() {
+int OverlayHost::Pop(ViewTransition::Settings transition) {
     if(entries_.empty())
         return -ENOENT;
 
+    if(closing_ != nullptr)
+        transition_.Finish();
+
+    closing_ = std::move(entries_.back());
     entries_.pop_back();
-    UpdateVisibility();
+    closing_->Deactivate(true);
+    transition_.Start(
+        transition,
+        { .outgoing = closing_->screen_group->GetContainer()->GetObject(),
+            .scrim = closing_->scrim != nullptr ? closing_->scrim->GetObject() : nullptr },
+        [](void* context) noexcept {
+            auto* host = static_cast<OverlayHost*>(context);
+            host->closing_.reset();
+            host->UpdateVisibility();
+        },
+        this
+    );
 
     return 0;
 }
 
 void OverlayHost::DismissAll() {
-    while(Pop() == 0) {
-    }
+    transition_.Finish();
+    while(!entries_.empty())
+        entries_.pop_back();
+    UpdateVisibility();
 }
 
 bool OverlayHost::IsEmpty() const {
@@ -163,8 +193,10 @@ std::shared_ptr<Frame> OverlayHost::CreateScrim(bool close_on_tap) {
     lv_obj_set_clickable(scrim->GetObject(), true);
     StyleScrim(scrim->GetObject(), ThemeManager::GetInstance().GetCurrentTheme());
 
-    if(close_on_tap)
-        lv_obj_add_event_cb(scrim->GetObject(), ScrimClickedCb, LV_EVENT_CLICKED, this);
+    if(close_on_tap) {
+        lv_obj_add_event_cb(scrim->GetObject(), ScrimInputCb, LV_EVENT_PRESSED, this);
+        lv_obj_add_event_cb(scrim->GetObject(), ScrimInputCb, LV_EVENT_CLICKED, this);
+    }
 
     return scrim;
 }
@@ -186,9 +218,20 @@ void OverlayHost::UpdateVisibility() {
 
 // Invoked by LVGL on the renderer thread, which already holds the LVGL lock.
 // An exception escaping back into LVGL's C code would skip that unlock.
-void OverlayHost::ScrimClickedCb(lv_event_t* e) {
+void OverlayHost::ScrimInputCb(lv_event_t* e) {
     auto* host = static_cast<OverlayHost*>(lv_event_get_user_data(e));
     if(host == nullptr)
+        return;
+
+    // The swipe can end over the newly exposed scrim. A press starting there must not
+    // dismiss the overlay, even if the finger lifts after the slide has finished.
+    if(host->transition_.IsRunning()) {
+        if(lv_event_get_code(e) == LV_EVENT_PRESSED)
+            if(auto* indev = lv_event_get_indev(e))
+                lv_indev_wait_release(indev);
+        return;
+    }
+    if(lv_event_get_code(e) != LV_EVENT_CLICKED)
         return;
 
     try {
@@ -264,6 +307,9 @@ int OverlayHost::ApplyTheme(const ITheme& theme) {
     for(auto& entry : entries_)
         if(entry->scrim != nullptr)
             StyleScrim(entry->scrim->GetObject(), theme);
+
+    if(closing_ != nullptr && closing_->scrim != nullptr)
+        StyleScrim(closing_->scrim->GetObject(), theme);
 
     return 0;
 }

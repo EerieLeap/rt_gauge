@@ -10,12 +10,14 @@
 
 #include <lvgl.h>
 
+#include "views/animations/view_transition.h"
 #include "views/renderable_base.h"
 #include "views/screens/i_screen.h"
 #include "views/screens/screen_group.h"
 
 namespace eerie_leap::views {
 
+using eerie_leap::views::animations::ViewTransition;
 using eerie_leap::views::screens::IScreen;
 using eerie_leap::views::screens::ScreenGroup;
 
@@ -28,13 +30,14 @@ private:
     std::unordered_map<uint32_t, std::shared_ptr<ScreenGroup>> screen_groups_;
     std::optional<uint32_t> active_screen_group_id_;
     RenderDispatcher render_dispatcher_;
+    // The last successful render stays on screen across any number of pending selections.
+    std::shared_ptr<ScreenGroup> displayed_group_;
+    ViewTransition::Settings pending_transition_;
+    ViewTransition transition_;
 
     std::shared_ptr<ScreenGroup> GetOrCreateGroup(uint32_t screen_group_id);
 
-    int RenderGroupOrRollBack(
-        const std::shared_ptr<ScreenGroup>& screen_group,
-        const std::shared_ptr<ScreenGroup>& previous_screen_group
-    );
+    int RenderGroupOrRollBack(const std::shared_ptr<ScreenGroup>& screen_group);
 
     int DoRender() override;
     int ApplyTheme(const ITheme& theme) override;
@@ -69,7 +72,7 @@ public:
 
     // @param render_inline Renders a group that was not rendered yet on the calling thread, not on the
     //        render dispatcher, so it is on screen when this returns and no frame shows without it.
-    int SetActiveGroup(uint32_t screen_group_id, bool render_inline = false);
+    int SetActiveGroup(uint32_t screen_group_id, bool render_inline = false, ViewTransition::Settings transition = {});
     std::optional<uint32_t> GetActiveGroupId() const;
 
     std::vector<uint32_t> GetGroupIds() const;

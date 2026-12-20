@@ -3,22 +3,37 @@
 #include <memory>
 #include <stdexcept>
 
+#include <eerie_memory.hpp>
 #include <lvgl.h>
 #include <zephyr/ztest.h>
 
+#ifdef CONFIG_COMMON_LIBC_MALLOC
+    #include <sys_malloc.h>
+#endif
+
 #include "domain/ui_domain/services/navigation_service.h"
+#include "utilities/memory/memory_resource_manager.h"
 
 #include "views/overlay_host.h"
+#include "views/screens/screen_factory.h"
 #include "views/screens/screen_group.h"
 #include "views/utilitites/frame.h"
 
 #include "views_test_support.h"
 
+using eerie_leap::domain::ui_domain::models::NavigationDirection;
+using eerie_leap::domain::ui_domain::models::ScreenConfiguration;
+using eerie_leap::domain::ui_domain::models::ScreenType;
+using eerie_leap::domain::ui_domain::models::WidgetConfiguration;
+using eerie_leap::domain::ui_domain::models::WidgetType;
 using eerie_leap::domain::ui_domain::services::NavigationService;
+using eerie_leap::utilities::memory::Mrm;
 using eerie_leap::views::OverlayHost;
 using eerie_leap::views::OverlayOptions;
+using eerie_leap::views::screens::ScreenFactory;
 using eerie_leap::views::screens::ScreenGroup;
 using eerie_leap::views::utilitites::Frame;
+using views_test::AdvanceTransition;
 using views_test::CleanTestDisplay;
 using views_test::EnsureTestDisplay;
 using views_test::FakeScreen;
@@ -159,6 +174,43 @@ ZTEST(overlay_host, test_push_renders_activates_and_shows) {
     zassert_false(IsHidden(host));
 }
 
+ZTEST(overlay_host, test_constructing_a_settings_overlay_leaves_room_in_the_libc_arena) {
+    auto host = MakeHost();
+    auto configuration = eerie_memory::make_shared_pmr<ScreenConfiguration>(Mrm::GetExtPmr());
+    configuration->type = ScreenType::Settings;
+    configuration->id = OVERLAY_SCREEN_ID;
+    configuration->is_overlay = true;
+    configuration->grid = { .width = 1, .height = 8 };
+    for(uint32_t id = 0; id < configuration->grid.height; ++id) {
+        auto widget = eerie_memory::make_shared_pmr<WidgetConfiguration>(Mrm::GetExtPmr());
+        widget->id = id;
+        widget->type = WidgetType::ControlSlider;
+        widget->position_grid = { 0, static_cast<int>(id) };
+        widget->size_grid = { 1, 1 };
+        configuration->AddWidget(std::move(widget));
+    }
+
+    auto group = host->CreateGroup(0);
+    auto& factory = ScreenFactory::GetInstance();
+#ifdef CONFIG_COMMON_LIBC_MALLOC
+    sys_memory_stats before{};
+    zassert_ok(malloc_runtime_stats_get(&before));
+#endif
+    group->AddScreen(factory.CreateScreen(configuration, group->GetContainer(), {}));
+#ifdef CONFIG_COMMON_LIBC_MALLOC
+    // On the S3 all of libc, not just the overlay, has about 100 KiB. QEMU uses the same allocator.
+    sys_memory_stats after{};
+    zassert_ok(malloc_runtime_stats_get(&after));
+    const auto used = after.allocated_bytes - before.allocated_bytes;
+    TC_PRINT("Eight-slider overlay: %zu bytes retained in the libc arena\n", used);
+    zassert_true(used <= 12 * 1024, "Eight sliders kept %zu bytes in the libc arena", used);
+#endif
+    zassert_ok(host->Push(std::move(group)));
+    zassert_equal(host->GetTopGroup()->GetScreen(OVERLAY_SCREEN_ID)->GetWidgets()->size(), 8);
+    zassert_ok(host->Pop());
+    zassert_equal(ChildCount(host), 0);
+}
+
 ZTEST(overlay_host, test_push_rejects_a_missing_group) {
     auto host = MakeHost();
 
@@ -262,6 +314,114 @@ ZTEST(overlay_host, test_pop_deactivates_and_hides) {
     zassert_equal(ChildCount(host), 0);
 }
 
+ZTEST(overlay_host, test_overlay_slides_over_a_stationary_fading_scrim_until_exit_finishes) {
+    auto host = MakeHost();
+    auto overlay = MakeOverlay(host, 1);
+    zassert_ok(host->Push(std::move(overlay.screen_group), { .transition = { NavigationDirection::Up, 180 } }));
+    overlay.screen.reset();
+    auto* group = host->GetTopGroup()->GetContainer()->GetObject();
+    auto* scrim = lv_obj_get_child(host->GetContainer()->GetObject(), 0);
+    const auto height = lv_display_get_vertical_resolution(nullptr);
+
+    lv_obj_update_layout(group);
+    zassert_equal(lv_obj_get_y(group), height);
+    AdvanceTransition(group, 90);
+    zassert_true(lv_obj_get_y(group) > 0 && lv_obj_get_y(group) < height);
+    zassert_equal(lv_obj_get_y(scrim), 0);
+    const auto opacity = lv_obj_get_style_opa(scrim, LV_PART_MAIN);
+    zassert_true(opacity > LV_OPA_TRANSP && opacity < LV_OPA_COVER);
+    AdvanceTransition(group, 90);
+    zassert_equal(lv_obj_get_y(group), 0);
+    zassert_equal(lv_obj_get_style_opa(scrim, LV_PART_MAIN), LV_OPA_COVER);
+
+    zassert_ok(host->Pop({ NavigationDirection::Down, 160 }));
+    zassert_true(host->IsEmpty());
+    zassert_equal(*overlay.deactivations, 1);
+    zassert_false(IsHidden(host));
+    zassert_equal(ChildCount(host), 2);
+    AdvanceTransition(group, 80);
+    zassert_true(lv_obj_get_y(group) > 0 && lv_obj_get_y(group) < height);
+    zassert_true(lv_obj_get_style_opa(scrim, LV_PART_MAIN) < LV_OPA_COVER);
+    AdvanceTransition(lv_layer_top(), 80);
+    zassert_true(IsHidden(host));
+    zassert_equal(ChildCount(host), 0);
+    zassert_equal(*overlay.deactivations, 1);
+}
+
+#ifdef CONFIG_GAUGE_TRANSITION_CACHE
+ZTEST(overlay_host, test_cached_backdrop_dims_but_only_edge_content_needs_a_masked_snapshot) {
+    views_test::TransitionPanel panel;
+    auto background = Frame::CreateWrapped().SetWidth(100, false).SetHeight(100, false).Build();
+    lv_obj_set_style_bg_color(background.GetObject(), lv_color_hex(0xff0000), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(background.GetObject(), LV_OPA_COVER, LV_PART_MAIN);
+    auto host = MakeHost();
+
+    for(bool full : { false, true }) {
+        zassert_ok(PushOverlay(host, 1, { .transition = { NavigationDirection::Up, 180, lv_anim_path_linear } }));
+        auto* scrim = lv_obj_get_child(host->GetContainer()->GetObject(), 0);
+        lv_obj_set_style_bg_color(scrim, lv_color_black(), LV_PART_MAIN);
+        auto* marker = lv_obj_create(host->GetTopGroup()->GetScreen(1)->GetContainer()->GetObject());
+        lv_obj_remove_style_all(marker);
+        lv_obj_set_pos(marker, full ? 0 : 26, full ? 0 : 12);
+        lv_obj_set_size(marker, full ? 64 : 12, full ? 64 : 12);
+        lv_obj_set_style_bg_opa(marker, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(marker, lv_color_hex(0x0000ff), LV_PART_MAIN);
+
+        panel.Advance(90);
+        zassert_equal(panel.Pixel(10, 34), 0x8000, "Half-dim red behind the moving circle: %04x", panel.Pixel(10, 34));
+        zassert_equal(panel.Pixel(32, 48), 0x001f, "The overlay itself stays bright");
+        lv_obj_set_style_bg_color(marker, lv_color_hex(0x00ff00), LV_PART_MAIN);
+        panel.Advance(45);
+        zassert_equal(panel.Pixel(32, 32), full ? 0x001f : 0x07e0, "A control inside the circle stays live");
+
+        host->DismissAll();
+        panel.Advance(1);
+        zassert_equal(panel.Pixel(32, 32), 0xf800);
+        zassert_equal(lv_obj_get_child_count(lv_screen_active()), 1);
+    }
+}
+#endif
+
+ZTEST(overlay_host, test_reversing_an_open_then_replacing_the_exit_cannot_close_the_new_overlay) {
+    auto navigation = MakeNavigationWithOverlay();
+    auto host = MakeHost(navigation);
+    const auto count = lv_anim_count_running();
+    zassert_ok(PushOverlay(host, 1, { .auto_close_ms = 100, .transition = { NavigationDirection::Up, 180 } }));
+    const std::weak_ptr previous = host->GetTopGroup()->GetScreen(1);
+    auto* group = host->GetTopGroup()->GetContainer()->GetObject();
+    AdvanceTransition(group, 60);
+    const auto y = lv_obj_get_y(group);
+
+    zassert_ok(host->Pop({ NavigationDirection::Down, 160 }));
+    lv_obj_update_layout(group);
+    zassert_equal(lv_obj_get_y(group), y);
+    auto replacement = MakeOverlay(host, 2);
+    zassert_true(previous.expired(), "The old widget tree must be freed before building its replacement.");
+    replacement.screen.reset();
+    zassert_ok(host->Push(std::move(replacement.screen_group), { .transition = { NavigationDirection::Up, 180 } }));
+    RunTimersFor(200);
+    zassert_true(navigation->IsOverlayActive());
+    zassert_equal(host->GetDepth(), 1);
+    zassert_equal(host->GetTopGroup()->GetGroupId(), 2);
+    zassert_equal(ChildCount(host), 2);
+
+    zassert_ok(host->Pop({ NavigationDirection::Down, 160 }));
+    host->DismissAll();
+    zassert_true(IsHidden(host));
+    zassert_equal(ChildCount(host), 0);
+    zassert_equal(lv_anim_count_running(), count);
+}
+
+ZTEST(overlay_host, test_exit_animation_allocation_failure_releases_the_overlay_immediately) {
+    auto host = MakeHost();
+    zassert_ok(PushOverlay(host, 1));
+
+    views_test::FailNextAnimationStart();
+    zassert_ok(host->Pop({ NavigationDirection::Down, 160 }));
+    zassert_true(IsHidden(host));
+    zassert_equal(ChildCount(host), 0);
+}
+
 ZTEST(overlay_host, test_pop_on_an_empty_host_is_reported) {
     auto host = MakeHost();
 
@@ -347,6 +507,28 @@ ZTEST(overlay_host, test_a_scrim_tap_closes_through_navigation) {
 
     // Closing is the navigation service's decision to route back as a Pop().
     zassert_equal(host->GetDepth(), 1);
+}
+
+ZTEST(overlay_host, test_the_exposed_scrim_cannot_dismiss_an_opening_overlay) {
+    auto navigation = MakeNavigationWithOverlay();
+    auto host = MakeHost(navigation);
+    zassert_ok(PushOverlay(host, 1, { .transition = { NavigationDirection::Up, 180, lv_anim_path_ease_out } }));
+
+    AdvanceTransition(lv_layer_top(), 20);
+    lv_point_t point{ lv_display_get_horizontal_resolution(nullptr) / 2, 60 };
+    auto* scrim = lv_obj_get_child(host->GetContainer()->GetObject(), 0);
+    zassert_equal(lv_indev_search_obj(lv_layer_top(), &point), scrim);
+    views_test::Pointer finger;
+    finger.Click(point.x, point.y);
+    zassert_true(navigation->IsOverlayActive());
+
+    finger.Send(point.x, point.y, LV_INDEV_STATE_PRESSED);
+    AdvanceTransition(lv_layer_top(), 160);
+    finger.Send(point.x, point.y, LV_INDEV_STATE_RELEASED);
+    zassert_true(navigation->IsOverlayActive());
+
+    lv_obj_send_event(scrim, LV_EVENT_CLICKED, nullptr);
+    zassert_false(navigation->IsOverlayActive());
 }
 
 ZTEST(overlay_host, test_a_scrim_tap_is_ignored_when_it_cannot_dismiss) {

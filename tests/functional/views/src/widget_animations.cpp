@@ -27,6 +27,7 @@ using eerie_leap::subsys::event_bus::EventChannelId;
 using eerie_leap::views::animations::ViewAnimator;
 using eerie_leap::views::themes::ITheme;
 using eerie_leap::views::utilitites::Frame;
+using views_test::Pointer;
 
 namespace {
 
@@ -228,46 +229,6 @@ protected:
     }
 };
 
-class Pointer {
-    lv_indev_t* device_ = lv_indev_create();
-    lv_point_t point_{};
-    lv_indev_state_t state_ = LV_INDEV_STATE_RELEASED;
-
-    static void Read(lv_indev_t* device, lv_indev_data_t* data) {
-        auto* self = static_cast<Pointer*>(lv_indev_get_user_data(device));
-        data->point = self->point_;
-        data->state = self->state_;
-    }
-
-public:
-    Pointer() {
-        lv_indev_set_type(device_, LV_INDEV_TYPE_POINTER);
-        lv_indev_set_display(device_, lv_display_get_default());
-        lv_indev_set_mode(device_, LV_INDEV_MODE_EVENT);
-        lv_indev_set_user_data(device_, this);
-        lv_indev_set_read_cb(device_, Read);
-        lv_indev_set_gesture_min_velocity(device_, 3);
-        lv_indev_set_gesture_min_distance(device_, 5);
-    }
-
-    ~Pointer() {
-        lv_indev_delete(device_);
-    }
-    Pointer(const Pointer&) = delete;
-    Pointer& operator=(const Pointer&) = delete;
-
-    void Send(int column, int row, lv_indev_state_t state) {
-        point_ = { column, row };
-        state_ = state;
-        lv_indev_read(device_);
-    }
-
-    void Click(int column, int row) {
-        Send(column, row, LV_INDEV_STATE_PRESSED);
-        Send(column, row, LV_INDEV_STATE_RELEASED);
-    }
-};
-
 class PresentationStyles {
     lv_obj_t* layout_;
     lv_obj_t* content_;
@@ -387,6 +348,10 @@ void* Setup() {
 } // namespace
 
 extern "C" lv_anim_t* __real_lv_anim_start(const lv_anim_t* animation);
+
+void views_test::FailNextAnimationStart() {
+    fail_next_animation_start = true;
+}
 
 extern "C" lv_anim_t* __wrap_lv_anim_start(const lv_anim_t* animation) {
     ++animation_start_calls;
@@ -634,7 +599,7 @@ ZTEST(widget_animations, test_animator_start_failure_stays_neutral_and_retries_o
             const auto count = lv_anim_count_running();
             const auto attempts = animation_start_calls;
             ViewAnimator::Settings settings{ type, true, 1000 };
-            fail_next_animation_start = true;
+            views_test::FailNextAnimationStart();
             scene.animator.Synchronize(settings);
             zassert_equal(animation_start_calls, attempts + 1);
             zassert_false(scene.animator.IsRunning());
