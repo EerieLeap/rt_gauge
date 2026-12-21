@@ -7,7 +7,9 @@ menuconfig INPUT_CST92XX
 	depends on DT_HAS_HYNITRON_CST92XX_ENABLED
 	select I2C
 	help
-	  Enable driver for hynitron cst92xx touch panel.
+	  Enable the Hynitron CST92xx touch panel. An echoed acknowledgement
+	  keeps the current contact for up to 40 ms while waiting for a new
+	  report. A valid finger lift is reported immediately.
 
 if INPUT_CST92XX
 
@@ -23,7 +25,8 @@ config INPUT_CST92XX_INTERRUPT
 	default y
 	depends on GPIO
 	help
-	  Enable interrupt support (requires GPIO).
+	  Read the panel 3 ms after the interrupt so the CST9217 can finish
+	  updating the contact status. Otherwise poll at the sample period.
 
 config INPUT_CST92XX_EV_DEVICE
 	bool "Device specific event support"

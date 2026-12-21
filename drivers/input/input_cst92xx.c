@@ -20,6 +20,8 @@
 LOG_MODULE_REGISTER(cst92xx, CONFIG_INPUT_LOG_LEVEL);
 
 #define CST92XX_TOUCH_COORD_BUF_SIZE (CST92XX_MAX_TOUCH_POINTS * 5 + 5)
+#define CST92XX_REPORT_DELAY K_MSEC(3)
+#define CST92XX_STALE_RELEASE_TIMEOUT K_MSEC(40)
 
 int touchscreen_dev_config(struct device *dev, const enum touchscreen_dev_cfg_mask param_mask, const struct input_touchscreen_common_config * cfg) {
 	struct cst92xx_data *data = dev->data;
@@ -112,8 +114,8 @@ static struct cst92xx_touch_point cst92xx_parse_touch_point(const struct device 
 
 	uint8_t *point_data = &points_data[point_index * 5 + (point_index ? 2 : 0)];
 
-	int16_t x = ((point_data[1] << 4) | (point_data[3] >> 4));
-	int16_t y = ((point_data[2] << 4) | (point_data[3] & 0x0F));
+	uint16_t x = (point_data[1] << 4) | (point_data[3] >> 4);
+	uint16_t y = (point_data[2] << 4) | (point_data[3] & 0x0F);
 
 	if (data->touchscreen.inverted_x) {
 		x = data->touchscreen.screen_width - x;
@@ -124,7 +126,7 @@ static struct cst92xx_touch_point cst92xx_parse_touch_point(const struct device 
 	}
 
 	if (data->touchscreen.swapped_x_y) {
-		int16_t temp = x;
+		uint16_t temp = x;
 		x = y;
 		y = temp;
 	}
@@ -137,6 +139,23 @@ static struct cst92xx_touch_point cst92xx_parse_touch_point(const struct device 
 	};
 
 	return touch_point;
+}
+
+static void cst92xx_release(struct cst92xx_data *data)
+{
+	if (data->pressed) {
+		data->pressed = false;
+		input_report_key(data->dev, INPUT_BTN_TOUCH, 0);
+		input_sync(data->dev);
+	}
+}
+
+static void cst92xx_release_handler(struct k_work *work)
+{
+	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	struct cst92xx_data *data = CONTAINER_OF(dwork, struct cst92xx_data, release_work);
+
+	cst92xx_release(data);
 }
 
 static int cst92xx_process(const struct device *dev)
@@ -161,6 +180,21 @@ static int cst92xx_process(const struct device *dev)
 	if (read_buffer[6] != CST92XX_W_ACK) {
 		LOG_ERR("Check device ack error , response code is  0x%x", read_buffer[6]);
 		return -EINVAL;
+	}
+
+	/* Our previous ACK is not a contact or a lift. A lift can end with
+	 * only stale reports, so schedule once from the first, never rearm.
+	 */
+	if (read_buffer[0] == CST92XX_W_ACK) {
+		if (data->pressed) {
+			ret = input_work_schedule(&data->release_work, CST92XX_STALE_RELEASE_TIMEOUT);
+			if (ret < 0) {
+				LOG_ERR("Failed to schedule touch release: %d", ret);
+				cst92xx_release(data);
+				return ret;
+			}
+		}
+		return 0;
 	}
 
 	uint8_t touch_count = (read_buffer[5] & CST92XX_TOUCH_IND_MASK);
@@ -196,20 +230,18 @@ static int cst92xx_process(const struct device *dev)
 		pressed = false;
 	}
 
-	/* A frame without a usable contact is the finger-up edge, not an error. */
+	/* Both handlers run on the same input workqueue. */
+	k_work_cancel_delayable(&data->release_work);
 	if (!pressed) {
-		if (data->pressed) {
-			data->pressed = false;
-			input_report_key(dev, INPUT_BTN_TOUCH, 0);
-		}
+		cst92xx_release(data);
 	} else {
 		data->pressed = true;
 		data->tracked_id = primary.id;
 		input_report_abs(dev, INPUT_ABS_X, primary.x);
 		input_report_abs(dev, INPUT_ABS_Y, primary.y);
 		input_report_key(dev, INPUT_BTN_TOUCH, 1);
+		input_sync(dev);
 	}
-	input_sync(dev);
 
 #ifdef CONFIG_INPUT_CST92XX_EV_DEVICE
 	uint8_t gesture = CST92XX_GESTURE_CODE_NONE;
@@ -230,7 +262,8 @@ static int cst92xx_process(const struct device *dev)
 
 static void cst92xx_work_handler(struct k_work *work)
 {
-	struct cst92xx_data *data = CONTAINER_OF(work, struct cst92xx_data, work);
+	struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+	struct cst92xx_data *data = CONTAINER_OF(dwork, struct cst92xx_data, read_work);
 
 	cst92xx_process(data->dev);
 }
@@ -239,14 +272,21 @@ static void cst92xx_work_handler(struct k_work *work)
 static void cst92xx_isr_handler(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
 {
 	struct cst92xx_data *data = CONTAINER_OF(cb, struct cst92xx_data, int_gpio_cb);
-	input_work_submit(&data->work);
+
+	ARG_UNUSED(dev);
+	ARG_UNUSED(pins);
+
+	/* The CST9217 asserts INT before the status byte is ready. Reading too
+	 * early can return the previous ACK alongside this sample's coordinates.
+	 */
+	input_work_schedule(&data->read_work, CST92XX_REPORT_DELAY);
 }
 #else
 static void cst92xx_timer_handler(struct k_timer *timer)
 {
 	struct cst92xx_data *data = CONTAINER_OF(timer, struct cst92xx_data, timer);
 
-	input_work_submit(&data->work);
+	input_work_schedule(&data->read_work, K_NO_WAIT);
 }
 #endif
 
@@ -339,16 +379,12 @@ static int cst92xx_chip_init(const struct device *dev)
 
 	uint16_t chip_type = (read_buffer[3] << 8) | read_buffer[2];
 
-	uint32_t project_id = read_buffer[1];
-    project_id <<= 8;
-    project_id |= read_buffer[0];
-
 	if ((chip_type != CST9220_CHIP_ID) && (chip_type != CST9217_CHIP_ID)) {
 		LOG_ERR("Chip type error 0x%x", chip_type);
 		return -ENODEV;
 	}
 
-	LOG_DBG("Chip type: 0x%x, Project ID: 0x%x", chip_type, project_id);
+	LOG_DBG("Chip type: 0x%x, Project ID: 0x%x", chip_type, sys_get_le16(read_buffer));
 
 	ret = cst92xx_read_data(&config->i2c, CST92XX_R_FIRMWARE_VERSION, read_buffer, 8);
 	if (ret < 0) {
@@ -364,20 +400,13 @@ static int cst92xx_chip_init(const struct device *dev)
     fw_version <<= 8;
     fw_version |= read_buffer[0];
 
-	uint32_t checksum = read_buffer[7];
-    checksum <<= 8;
-    checksum |= read_buffer[6];
-    checksum <<= 8;
-    checksum |= read_buffer[5];
-    checksum <<= 8;
-    checksum |= read_buffer[4];
-
 	if (fw_version == CST92XX_FW_VER_BLANK) {
 		LOG_ERR("Chip ic don't have firmware.");
 		return -ENODEV;
 	}
 
-	LOG_DBG("Chip firmware version: 0x%x, checksum: 0x%x", fw_version, checksum);
+	LOG_DBG("Chip firmware version: 0x%x, checksum: 0x%x", fw_version,
+		sys_get_le32(&read_buffer[4]));
 
 	return ret;
 }
@@ -387,12 +416,12 @@ static int cst92xx_init(const struct device *dev)
 	LOG_INF("Initializing CST92XX driver");
 
 	struct cst92xx_data *data = dev->data;
-	int ret;
 
 	data->dev = dev;
-	k_work_init(&data->work, cst92xx_work_handler);
+	k_work_init_delayable(&data->read_work, cst92xx_work_handler);
+	k_work_init_delayable(&data->release_work, cst92xx_release_handler);
 
-	ret = cst92xx_chip_init(dev);
+	int ret = cst92xx_chip_init(dev);
 	if (ret < 0) {
 		return ret;
 	}

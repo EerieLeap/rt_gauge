@@ -34,7 +34,8 @@ private:
     void PopHistory();
     int RequestGroup(uint32_t screen_group_id, bool record_history, std::optional<uint32_t>& screen_group_to_publish);
     static void PublishGroup(const std::optional<uint32_t>& screen_group_to_publish, NavigationDirection direction);
-    std::optional<size_t> GetActiveIndex() const;
+    std::optional<uint32_t> AdjacentGroup(NavigationDirection direction) const;
+    int Step(NavigationDirection direction);
 
 public:
     NavigationService();
@@ -52,6 +53,8 @@ public:
     void SetActiveGroupId(uint32_t screen_group_id);
 
     int GoToGroup(uint32_t screen_group_id, NavigationDirection direction = NavigationDirection::Left);
+    // Resolve a drag destination without publishing, changing the selection or recording history.
+    std::optional<uint32_t> PeekAdjacentGroup(NavigationDirection direction) const;
     int Next();
     int Previous();
     int Back();

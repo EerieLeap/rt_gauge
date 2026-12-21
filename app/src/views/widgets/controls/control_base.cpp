@@ -20,6 +20,7 @@ void ControlBase::CaptureGestures() {
     // Without this a drag over an interactive control would climb to the gesture
     // root and navigate away instead of moving the control.
     lv_obj_set_gesture_bubble(container_->GetObject(), false);
+    lv_obj_set_event_bubble(container_->GetObject(), false);
 }
 
 ControlBase::~ControlBase() {

@@ -54,6 +54,7 @@ using eerie_leap::domain::configuration_domain::services::ConfigurationService;
 
 using eerie_leap::domain::ui_domain::configuration::UiConfigurationManager;
 using eerie_leap::domain::ui_domain::event_bus::NavigationEventChannel;
+using eerie_leap::domain::ui_domain::models::NavigationAction;
 using eerie_leap::domain::ui_domain::models::NavigationDirection;
 using eerie_leap::domain::ui_domain::models::ScreenConfiguration;
 using eerie_leap::domain::ui_domain::models::UiConfiguration;
@@ -137,6 +138,17 @@ private:
     // What a swipe up opens, resolved from the configured overlays.
     std::optional<uint32_t> default_overlay_screen_id_;
 
+    // Protected by the LVGL lock. Only preparation is queued; subsequent samples replace the distance in place.
+    struct SwipePreview {
+        NavigationAction action;
+        NavigationDirection direction;
+        uint32_t target;
+        int32_t distance_px;
+        bool prepared = false;
+        bool released = false;
+    };
+    std::optional<SwipePreview> swipe_;
+
     AnySubscription navigation_subscription_;
 
     // Builds the screens of a configuration into the (empty) main view and shows its start group.
@@ -212,9 +224,13 @@ private:
     void SubscribeToNavigation();
     void OnNavigationChanged(const NavigationEventChannel::EventMessage& event);
     void ShowGroup(uint32_t screen_group_id, NavigationDirection direction);
-    void ShowOverlay(uint32_t screen_id, NavigationDirection direction);
+    bool ShowOverlay(uint32_t screen_id, NavigationDirection direction, bool interactive = false);
     void CloseOverlay(NavigationDirection direction);
     void ConfigureGestures();
+    bool OnSwipe(const UiInputService::Swipe& swipe);
+    void PrepareSwipe();
+    void UpdateSwipe();
+    bool FinishSwipe(NavigationAction action = NavigationAction::None, uint32_t target = 0);
 
 public:
     /**

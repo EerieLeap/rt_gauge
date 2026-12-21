@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdlib>
 #include <limits>
 #include <utility>
 
@@ -37,6 +38,7 @@ void ViewTransition::Start(Settings settings, Targets targets, Completion comple
                         : lv_obj_get_style_translate_x(targets.outgoing, LV_PART_MAIN);
 
     Finish();
+    settings_ = settings;
     targets_ = targets;
     completed_ = completed;
     context_ = context;
@@ -57,9 +59,9 @@ void ViewTransition::Start(Settings settings, Targets targets, Completion comple
     const auto* display = lv_obj_get_display(moving);
     const int32_t extent = vertical ? lv_display_get_vertical_resolution(display)
                                     : lv_display_get_horizontal_resolution(display);
-    const int32_t distance = targets.IsGroupSwitch() ? extent / 2 : extent;
+    const int32_t distance = targets.IsGroupSwitch() ? extent * 3 / 4 : extent;
     travel_ = direction == NavigationDirection::Left || direction == NavigationDirection::Up ? -distance : distance;
-    if(from == travel_ || travel_ == 0) {
+    if(travel_ == 0 || (!settings.interactive && from == travel_)) {
         Finish();
         return;
     }
@@ -72,23 +74,83 @@ void ViewTransition::Start(Settings settings, Targets targets, Completion comple
         );
         lv_obj_set_style_bg_opa(moving, LV_OPA_COVER, LV_PART_MAIN);
     }
+    position_ = from;
+#ifndef CONFIG_GAUGE_TRANSITION_CACHE
+    ClipToPanel();
+#endif
+    if(!settings.interactive) {
+        Animate(travel_, false);
+        return;
+    }
+
+    Execute(this, from);
+#ifdef CONFIG_GAUGE_TRANSITION_CACHE
+    // Like the animation start callback, this runs once on the renderer's stack, not on the render queue.
+    capture_timer_ = lv_timer_create(
+        [](lv_timer_t* timer) {
+            auto* self = static_cast<ViewTransition*>(lv_timer_get_user_data(timer));
+            self->capture_timer_ = nullptr;
+            self->PrepareCache();
+        },
+        0, this
+    );
+    if(capture_timer_ != nullptr) {
+        lv_timer_set_repeat_count(capture_timer_, 1);
+    } else {
+        LOG_WRN("Failed to schedule transition capture, drawing the live views.");
+        ClipToPanel();
+    }
+#endif
+}
+
+void ViewTransition::Seek(int32_t distance_px) {
+    if(!IsInteractive())
+        return;
+
+    const int32_t distance = std::clamp(distance_px, 0, std::abs(travel_));
+    const int32_t position = travel_ < 0 ? -distance : distance;
+    if(position != position_)
+        Execute(this, position);
+}
+
+void ViewTransition::Settle(bool commit, Completion completed, void* context) {
+    if(!IsInteractive())
+        return;
+
+    settings_.interactive = false;
+    returning_ = !commit;
+    if(completed != nullptr) {
+        completed_ = completed;
+        context_ = context;
+    }
+    Animate(commit ? travel_ : 0, true);
+}
+
+void ViewTransition::Animate(int32_t end, bool settling) {
+    if(position_ == end) {
+        Finish();
+        return;
+    }
+
+    uint32_t duration = settings_.duration_ms;
+    if(settling) {
+        const uint64_t remaining = std::abs(end - position_);
+        duration = std::max(1U, static_cast<uint32_t>(duration * remaining / std::abs(travel_)));
+    }
+
     lv_anim_t animation;
     lv_anim_init(&animation);
     lv_anim_set_var(&animation, this);
     lv_anim_set_user_data(&animation, this);
-    lv_anim_set_values(&animation, from, travel_);
-    lv_anim_set_duration(&animation, settings.duration_ms);
-    lv_anim_set_path_cb(&animation, settings.easing);
+    lv_anim_set_values(&animation, position_, end);
+    lv_anim_set_duration(&animation, duration);
+    lv_anim_set_path_cb(&animation, settling ? lv_anim_path_ease_out : settings_.easing);
     lv_anim_set_exec_cb(&animation, Execute);
 #ifdef CONFIG_GAUGE_TRANSITION_CACHE
-    // Snapshot rendering needs the renderer's stack, not the event bus worker that started the slide.
-    lv_anim_set_start_cb(&animation, [](lv_anim_t* anim) {
-        auto* self = static_cast<ViewTransition*>(lv_anim_get_user_data(anim));
-        if(!self->Capture())
-            self->ClipToPanel();
-    });
-#else
-    ClipToPanel();
+    if(!settling)
+        lv_anim_set_start_cb(&animation, [](lv_anim_t* anim) {
+            static_cast<ViewTransition*>(lv_anim_get_user_data(anim))->PrepareCache();
+        });
 #endif
     lv_anim_set_completed_cb(&animation, [](lv_anim_t* anim) {
         static_cast<ViewTransition*>(lv_anim_get_user_data(anim))->Finish();
@@ -116,7 +178,8 @@ void ViewTransition::SetOffset(int32_t pixels) const {
 }
 
 void ViewTransition::Execute(void* context, int32_t pixels) {
-    const auto* self = static_cast<const ViewTransition*>(context);
+    auto* self = static_cast<ViewTransition*>(context);
+    self->position_ = pixels;
     const auto& targets = self->targets_;
     self->SetOffset(targets.incoming != nullptr ? pixels - self->travel_ : pixels);
 
@@ -162,6 +225,11 @@ bool OverlayFitsCircle(const lv_obj_t* group) {
 
 } // namespace
 
+void ViewTransition::PrepareCache() {
+    if(!Capture())
+        ClipToPanel();
+}
+
 bool ViewTransition::Capture() {
     auto* moving = targets_.MovingGroup();
     auto* display = lv_obj_get_display(moving);
@@ -190,8 +258,6 @@ bool ViewTransition::Capture() {
         return false;
     }
 
-    const int32_t offset = vertical_ ? lv_obj_get_style_translate_y(moving, LV_PART_MAIN)
-                                     : lv_obj_get_style_translate_x(moving, LV_PART_MAIN);
     if(cache_moving)
         SetOffset(0);
     auto* backdrop = slide ? targets_.outgoing : screen;
@@ -206,7 +272,7 @@ bool ViewTransition::Capture() {
         lv_obj_remove_local_style_prop(backdrop, LV_STYLE_BG_COLOR, LV_PART_MAIN);
         lv_obj_remove_local_style_prop(backdrop, LV_STYLE_BG_OPA, LV_PART_MAIN);
     }
-    Execute(this, targets_.incoming != nullptr ? offset + travel_ : offset);
+    Execute(this, position_);
     const auto fits = [width](const Snapshot& image) {
         return image && std::cmp_equal(image->header.w, width) && std::cmp_equal(image->header.h, width);
     };
@@ -238,7 +304,7 @@ bool ViewTransition::Capture() {
     background_ = std::move(background);
     if(!slide) {
         if(foreground_)
-            lv_obj_set_style_opa_layered(moving, LV_OPA_TRANSP, LV_PART_MAIN);
+            lv_obj_set_style_opa_layered(moving, LV_OPA_TRANSP + 1, LV_PART_MAIN);
         lv_obj_set_style_opa_layered(targets_.scrim, LV_OPA_TRANSP, LV_PART_MAIN);
     }
     return true;
@@ -277,12 +343,15 @@ void ViewTransition::ReleaseCache() {
 #endif
 
 void ViewTransition::Finish() {
-    if(targets_.outgoing != nullptr)
-        lv_obj_set_hidden(targets_.outgoing, true);
+    auto* hidden = returning_ ? targets_.incoming : targets_.outgoing;
+    if(hidden != nullptr)
+        lv_obj_set_hidden(hidden, true);
 
     if(travel_ != 0) {
         lv_anim_delete(this, Execute);
 #ifdef CONFIG_GAUGE_TRANSITION_CACHE
+        if(capture_timer_ != nullptr)
+            lv_timer_delete(std::exchange(capture_timer_, nullptr));
         ReleaseCache();
 #endif
         SetOffset(0);
@@ -302,6 +371,7 @@ void ViewTransition::Finish() {
         travel_ = 0;
     }
 
+    returning_ = false;
     targets_ = {};
     if(auto completed = std::exchange(completed_, nullptr))
         completed(std::exchange(context_, nullptr));

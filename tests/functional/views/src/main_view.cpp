@@ -260,6 +260,44 @@ ZTEST(main_view, test_moving_group_blends_its_children_once_and_clips_to_the_pan
 }
 
 #ifdef CONFIG_GAUGE_TRANSITION_CACHE
+ZTEST(main_view, test_drag_reuses_the_cache_and_settles_only_the_remaining_distance) {
+    views_test::TransitionPanel panel;
+    MainView view;
+    AddScreen(view, 0, 0);
+    auto second = AddScreen(view, 1, 1);
+    zassert_ok(view.SetActiveGroup(0));
+    zassert_ok(view.Render());
+    zassert_ok(view.BeginSwipe(1, { NavigationDirection::Left, 200 }));
+    auto* incoming = view.GetGroupContainer(1)->GetObject();
+    view.SeekSwipe(16);
+    lv_timer_handler();
+    panel.Advance(400);
+    zassert_equal(lv_obj_get_x(incoming), 16);
+    zassert_equal(lv_obj_get_child_count(lv_screen_active()), 2);
+    view.SeekSwipe(60);
+    panel.Advance(50);
+    zassert_equal(lv_obj_get_x(incoming), 0);
+    zassert_true(view.GetActiveGroupId() == 0);
+    view.SeekSwipe(8);
+    view.EndSwipe(false);
+    panel.Advance(25);
+    zassert_true(lv_obj_get_x(incoming) > 24 && lv_obj_get_x(incoming) < 32);
+    panel.Advance(25);
+    zassert_true(lv_obj_is_hidden(incoming));
+    zassert_equal(lv_obj_get_child_count(lv_screen_active()), 1);
+    zassert_equal(second->deactivated_count, 1);
+
+    zassert_ok(view.BeginSwipe(1, { NavigationDirection::Left, 200 }));
+    view.SeekSwipe(24);
+    view.EndSwipe(true);
+    panel.Advance(25);
+    zassert_true(lv_obj_get_x(incoming) > 0 && lv_obj_get_x(incoming) < 8);
+    panel.Advance(25);
+    zassert_equal(lv_obj_get_x(incoming), 0);
+    zassert_true(view.GetActiveGroupId() == 1);
+    zassert_true(IsGroupHidden(view, 0));
+}
+
 ZTEST(main_view, test_cached_slide_composites_in_panel_byte_order_and_restores_the_live_screen) {
     views_test::TransitionPanel panel;
     MainView view;

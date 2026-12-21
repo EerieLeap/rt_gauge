@@ -44,9 +44,9 @@ struct OverlayOptions {
 // UiController's ScopedLvglLock. The destructor takes the lock itself because it
 // is not reached from that path.
 //
-// Push() takes ownership of the group. Pop() removes it from the stack immediately
-// and destroys it when its exit finishes. A caller must not keep its own reference
-// to a screen it pushed.
+// Push() takes ownership of the group. Pop() removes it from the stack on commitment
+// (immediately unless interactive) and destroys it when its exit finishes. A caller
+// must not keep its own reference to a screen it pushed.
 //
 // Render() the host once after construction, like MainView: a scrim is styled
 // from the theme it was created under, and only a rendered host is told when
@@ -87,6 +87,8 @@ private:
 
     int Mount(Entry& entry, const OverlayOptions& options);
     void UpdateVisibility();
+    void RetireTop();
+    static void ExitCompleted(void* context) noexcept;
 
     void OnScrimClicked(const lv_obj_t* scrim);
     void OnAutoCloseElapsed(const lv_timer_t* timer);
@@ -108,6 +110,8 @@ public:
 
     int Push(std::unique_ptr<ScreenGroup> screen_group, const OverlayOptions& options = {});
     int Pop(ViewTransition::Settings transition = {});
+    void SeekSwipe(int32_t distance_px);
+    void EndSwipe(bool commit);
 
     // Tears down every overlay without telling NavigationService; the caller owns
     // that state.

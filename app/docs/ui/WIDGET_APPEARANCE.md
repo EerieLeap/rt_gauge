@@ -209,11 +209,21 @@ itself hides the corners.
 Swipe up opens the configured overlay with the lowest screen ID. It slides up
 the full display height (180 ms); swipe down closes it (160 ms). The stationary
 modal scrim fades with it and only accepts dismissal taps that start after the
-slide finishes. These are timed transitions after a gesture or button action,
-not finger tracking.
+slide finishes.
 
-The outgoing controls stop processing immediately. Their group stays visible
-until the destination has rendered and the slide ends. An overlay closed
+After 8 pixels of movement a touch locks to its dominant direction. The moving
+group follows the finger one pixel for one pixel, up to the half-width or
+full-height travel above. Holding still pauses the transition; dragging back
+reverses it. Release after a quarter of the display width or height, or with a
+quick flick, to finish. Otherwise it slides back without changing navigation
+history. Only the remaining distance is animated. A drag that moves a group or
+an overlay does not click the plain button it started on. A drag with nothing
+to move, such as a sideways drag on the only group or a downward drag with no
+overlay open, stays an ordinary press. Sliders, toggles and buttons that send a
+press keep their own touch area.
+
+Buttons and programmatic navigation still use the full timed transition.
+Outgoing controls stop processing when a switch is committed. An overlay closed
 midway through opening slides back from its current position. Startup,
 configuration rebuilds and editor target changes are instant. Set
 `CONFIG_EERIE_LEAP_UI_INSTANT_NAVIGATION=y` to skip navigation transitions

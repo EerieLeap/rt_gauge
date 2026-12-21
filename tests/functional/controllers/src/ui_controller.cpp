@@ -345,57 +345,51 @@ AssetsManager& Assets() {
     return *fixture.assets_manager;
 }
 
-// A finger on the display, read by LVGL only when a test asks, so the renderer thread's timers stay out of a swipe.
-struct Touch {
-    lv_point_t point{};
-    lv_indev_state_t state = LV_INDEV_STATE_RELEASED;
-};
+class Touch {
+    lv_point_t point_{};
+    lv_indev_state_t state_ = LV_INDEV_STATE_RELEASED;
+    lv_indev_t* device_;
 
-void ReadTouch(lv_indev_t* indev, lv_indev_data_t* data) {
-    const auto* touch = static_cast<const Touch*>(lv_indev_get_user_data(indev));
-    data->point = touch->point;
-    data->state = touch->state;
-}
-
-// Drag further than LVGL's gesture limit and lift the finger.
-bool SwipeVertical(lv_dir_t direction) {
-    constexpr int32_t STEP_PX = 20;
-    constexpr int32_t STEPS = 6;
-
-    Touch touch;
-
-    ScopedLvglLock lvgl_guard;
-
-    // A press finds objects where the last frame laid them out. The renderer draws on its own after an invalidation,
-    // but not necessarily before this runs, and the press needs the layout of the last frame, so one is drawn here.
-    lv_refr_now(nullptr);
-
-    lv_indev_t* indev = lv_indev_create();
-    if(indev == nullptr)
-        return false;
-
-    lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
-    lv_indev_set_mode(indev, LV_INDEV_MODE_EVENT);
-    lv_indev_set_read_cb(indev, ReadTouch);
-    lv_indev_set_user_data(indev, &touch);
-
-    const int32_t x = lv_display_get_horizontal_resolution(nullptr) / 2;
-    const int32_t top = lv_display_get_vertical_resolution(nullptr) / 4;
-
-    touch.state = LV_INDEV_STATE_PRESSED;
-    for(int32_t step = 0; step <= STEPS; ++step) {
-        const int32_t offset = (direction == LV_DIR_TOP ? STEPS - step : step) * STEP_PX;
-        touch.point = { .x = x, .y = top + offset };
-        lv_indev_read(indev);
+    static lv_indev_t* CreateDevice(Touch* owner) {
+        ScopedLvglLock lvgl_guard;
+        lv_refr_now(nullptr);
+        auto* device = lv_indev_create();
+        zassert_not_null(device);
+        lv_indev_set_type(device, LV_INDEV_TYPE_POINTER);
+        lv_indev_set_mode(device, LV_INDEV_MODE_EVENT);
+        lv_indev_set_user_data(device, owner);
+        lv_indev_set_read_cb(device, [](lv_indev_t* indev, lv_indev_data_t* data) {
+            const auto* touch = static_cast<const Touch*>(lv_indev_get_user_data(indev));
+            data->point = touch->point_;
+            data->state = touch->state_;
+        });
+        return device;
     }
 
-    touch.state = LV_INDEV_STATE_RELEASED;
-    lv_indev_read(indev);
+public:
+    Touch() :
+        device_(CreateDevice(this)) {}
 
-    lv_indev_delete(indev);
+    ~Touch() {
+        ScopedLvglLock lvgl_guard;
+        lv_indev_delete(device_);
+    }
+    Touch(const Touch&) = delete;
+    Touch& operator=(const Touch&) = delete;
 
-    return true;
-}
+    void Move(int x, int y) {
+        ScopedLvglLock lvgl_guard;
+        point_ = { x, y };
+        state_ = LV_INDEV_STATE_PRESSED;
+        lv_indev_read(device_);
+    }
+
+    void Lift() {
+        ScopedLvglLock lvgl_guard;
+        state_ = LV_INDEV_STATE_RELEASED;
+        lv_indev_read(device_);
+    }
+};
 
 } // namespace
 
@@ -821,8 +815,64 @@ ZTEST(ui_controller, test_closing_with_no_overlay_open_is_refused) {
     zassert_true(Navigation().GetActiveGroupId().has_value());
 }
 
+ZTEST(ui_controller, test_drag_tracks_the_finger_without_a_clock_and_can_be_undone) {
+    Touch finger;
+    finger.Move(320, 230);
+    finger.Move(280, 232);
+    k_msleep(SETTLE_MS);
+    zassert_true(Navigation().GetActiveGroupId() == FIRST_GROUP_ID);
+    {
+        ScopedLvglLock lvgl_guard;
+        auto* incoming = lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 0), -1);
+        zassert_equal(lv_obj_get_x(incoming), 233 - 40);
+        zassert_within(lv_obj_get_style_opa_layered(incoming, LV_PART_MAIN), 44, 1);
+        finger.Move(140, 231);
+        lv_obj_update_layout(incoming);
+        zassert_equal(lv_obj_get_x(incoming), 233 - 180);
+        finger.Move(300, 230);
+        lv_obj_update_layout(incoming);
+        zassert_equal(lv_obj_get_x(incoming), 233 - 20);
+        finger.Lift();
+    }
+    k_msleep(SETTLE_MS);
+    zassert_true(Navigation().GetActiveGroupId() == FIRST_GROUP_ID);
+    ScopedLvglLock lvgl_guard;
+    zassert_true(lv_obj_is_hidden(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 0), -1)));
+}
+
+ZTEST(ui_controller, test_short_hold_cancels_but_a_short_flick_commits_once) {
+    Touch finger;
+    finger.Move(250, 220);
+    finger.Move(196, 220);
+    k_msleep(SETTLE_MS);
+    finger.Lift();
+    k_msleep(SETTLE_MS);
+    zassert_true(Navigation().GetActiveGroupId() == FIRST_GROUP_ID);
+
+    finger.Move(250, 220);
+    finger.Move(196, 220);
+    finger.Lift();
+    k_msleep(SETTLE_MS);
+    zassert_true(Navigation().GetActiveGroupId() == SECOND_GROUP_ID);
+    zassert_ok(Navigation().Back());
+    k_msleep(SETTLE_MS);
+    zassert_true(Navigation().GetActiveGroupId() == FIRST_GROUP_ID);
+}
+
 ZTEST(ui_controller, test_swipe_up_shows_the_overlay_and_swipe_down_closes_it) {
-    zassert_true(SwipeVertical(LV_DIR_TOP));
+    Touch finger;
+    finger.Move(233, 340);
+    finger.Move(233, 224);
+    k_msleep(SETTLE_MS);
+    zassert_false(Navigation().IsOverlayActive());
+    {
+        ScopedLvglLock lvgl_guard;
+        auto* host = lv_obj_get_child(lv_layer_top(), 0);
+        zassert_equal(lv_obj_get_y(lv_obj_get_child(host, -1)), 466 - 116);
+        zassert_equal(lv_obj_get_style_opa(lv_obj_get_child(host, 0), LV_PART_MAIN), 116 * 255 / 466);
+    }
+    finger.Move(233, 223);
+    finger.Lift();
     k_msleep(SETTLE_MS);
     zassert_true(Navigation().GetActiveOverlayId() == CONFIGURED_OVERLAY_ID);
 
@@ -837,11 +887,76 @@ ZTEST(ui_controller, test_swipe_up_shows_the_overlay_and_swipe_down_closes_it) {
         zassert_equal(lv_obj_get_y(group), 0);
     }
 
-    zassert_true(SwipeVertical(LV_DIR_BOTTOM));
+    finger.Move(233, 120);
+    finger.Move(233, 236);
+    k_msleep(SETTLE_MS);
+    {
+        ScopedLvglLock lvgl_guard;
+        auto* host = lv_obj_get_child(lv_layer_top(), 0);
+        zassert_equal(lv_obj_get_y(lv_obj_get_child(host, -1)), 116);
+    }
+    finger.Lift();
+    k_msleep(SETTLE_MS);
+    zassert_true(Navigation().IsOverlayActive(), "116 pixels is just under a quarter of 466");
+    finger.Move(233, 120);
+    finger.Move(233, 237);
+    finger.Lift();
     k_msleep(SETTLE_MS);
 
     zassert_false(Navigation().IsOverlayActive(), "Expected the swipe to close the overlay.");
     zassert_equal(*Navigation().GetActiveGroupId(), FIRST_GROUP_ID);
+}
+
+ZTEST(ui_controller, test_pinning_during_a_drag_discards_the_pending_selection) {
+    Touch finger;
+    finger.Move(100, 200);
+    finger.Move(245, 200);
+    k_msleep(SETTLE_MS);
+    fixture.controller->SetNavigationPinned(true);
+    finger.Lift();
+    fixture.controller->SetNavigationPinned(false);
+    k_msleep(SETTLE_MS);
+    zassert_true(Navigation().GetActiveGroupId() == FIRST_GROUP_ID);
+    zassert_ok(Navigation().Next());
+    k_msleep(SETTLE_MS);
+    zassert_true(Navigation().GetActiveGroupId() == SECOND_GROUP_ID);
+}
+
+// Only a drag that moves something stops being a press. With no overlay open, a downward drag has nothing to close.
+ZTEST(ui_controller, test_a_drag_with_nothing_to_move_stays_a_press) {
+    int clicks = 0;
+    lv_obj_t* button = nullptr;
+    {
+        ScopedLvglLock lvgl_guard;
+        button = lv_button_create(lv_obj_get_child(lv_screen_active(), 0));
+        // As ButtonControl does, so that the press reaches the swipe root.
+        lv_obj_set_event_bubble(button, true);
+        lv_obj_set_size(button, 120, 120);
+        lv_obj_center(button);
+        lv_obj_add_event_cb(
+            button,
+            [](lv_event_t* event) {
+                ++*static_cast<int*>(lv_event_get_user_data(event));
+            },
+            LV_EVENT_CLICKED, &clicks
+        );
+    }
+    {
+        Touch finger;
+        finger.Move(233, 220);
+        finger.Move(233, 250);
+        finger.Lift();
+        zassert_equal(clicks, 1, "A downward drag with no overlay open stays a tap");
+        finger.Move(250, 233);
+        finger.Move(230, 233);
+        finger.Lift();
+        k_msleep(SETTLE_MS);
+        zassert_equal(clicks, 1, "A swipe the view took is not a tap");
+    }
+    zassert_false(Navigation().IsOverlayActive());
+    zassert_true(Navigation().GetActiveGroupId() == FIRST_GROUP_ID);
+    ScopedLvglLock lvgl_guard;
+    lv_obj_delete(button);
 }
 
 void CountRefresh(lv_event_t* e) {

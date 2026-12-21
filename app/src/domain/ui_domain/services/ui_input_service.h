@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -19,11 +20,29 @@ using eerie_leap::domain::ui_domain::models::NavigationIntent;
 
 // Translates LVGL pointer gestures into navigation intents.
 class UiInputService {
+public:
+    struct Swipe {
+        enum class Phase {
+            Begin,
+            Move,
+            Commit,
+            Cancel
+        };
+        Phase phase;
+        NavigationIntent intent;
+        uint32_t argument;
+        int32_t distance_px;
+    };
+    // Returns whether the swipe is taken; only the answer to Begin counts. A refused contact hears nothing more and
+    // stays an ordinary press, so a tap that drifted over a button still clicks it.
+    using SwipeHandler = std::function<bool(const Swipe&)>;
+
 private:
     static constexpr size_t DIRECTION_COUNT = 4;
     static constexpr uint32_t GESTURE_COOLDOWN_MS = 250;
 
     std::shared_ptr<NavigationService> navigation_service_;
+    SwipeHandler swipe_handler_;
 
     // Read on the LVGL renderer thread, written by whoever configures the mapping.
     std::array<std::atomic<NavigationIntent>, DIRECTION_COUNT> gesture_map_{};
@@ -39,12 +58,24 @@ private:
     std::vector<lv_obj_t*> roots_;
     uint32_t last_gesture_tick_ = 0;
 
+    lv_indev_t* pointer_ = nullptr;
+    lv_point_t origin_{};
+    lv_dir_t direction_ = LV_DIR_NONE;
+    Swipe swipe_{};
+    int32_t flick_origin_ = 0;
+    uint32_t flick_tick_ = 0;
+    uint32_t last_tick_ = 0;
+
     static std::optional<size_t> ToIndex(lv_dir_t direction);
     static void GestureCb(lv_event_t* e);
     void HandleGesture();
+    void HandlePointer(lv_event_t* event);
+    void Move(lv_point_t point);
+    void Release(bool cancelled);
+    void DetachPointer();
 
 public:
-    explicit UiInputService(std::shared_ptr<NavigationService> navigation_service);
+    explicit UiInputService(std::shared_ptr<NavigationService> navigation_service, SwipeHandler swipe_handler = {});
     ~UiInputService();
 
     UiInputService(const UiInputService&) = delete;
@@ -60,6 +91,8 @@ public:
     int AddRoot(lv_obj_t* root);
 
     void SetGestureMapping(lv_dir_t direction, NavigationIntent intent, uint32_t argument = 0);
+    // Discard an in-flight contact before replacing or pinning the view. Caller holds the LVGL lock.
+    void CancelSwipe();
 
     /**
      * @brief Lets the gestures navigate, or not. Any thread. Only the gestures: a button on a screen still runs its

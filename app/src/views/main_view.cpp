@@ -119,6 +119,7 @@ void MainView::Clear() {
         screen_group->Deactivate();
 
     displayed_group_.reset();
+    swipe_group_.reset();
     screen_groups_.clear();
     active_screen_group_id_.reset();
 }
@@ -138,6 +139,7 @@ int MainView::SetActiveGroup(uint32_t screen_group_id, bool render_inline, ViewT
         return 0;
     }
 
+    EndSwipe(false);
     if(active_screen_group_id_ == screen_group_id)
         return 0;
 
@@ -210,6 +212,52 @@ int MainView::RenderGroupOrRollBack(const std::shared_ptr<ScreenGroup>& screen_g
 
 std::optional<uint32_t> MainView::GetActiveGroupId() const {
     return active_screen_group_id_;
+}
+
+int MainView::BeginSwipe(uint32_t screen_group_id, ViewTransition::Settings transition) {
+    if(displayed_group_ == nullptr
+        || active_screen_group_id_ != displayed_group_->GetGroupId()
+        || swipe_group_ != nullptr
+        || active_screen_group_id_ == screen_group_id)
+        return -EBUSY;
+
+    const auto it = screen_groups_.find(screen_group_id);
+    if(it == screen_groups_.end())
+        return -ENOENT;
+
+    transition_.Finish();
+    const int result = it->second->EnsureRendered();
+    if(result != 0)
+        return result;
+
+    it->second->Activate();
+    swipe_group_ = it->second;
+    transition.interactive = true;
+    transition_.Start(
+        transition,
+        { .incoming = swipe_group_->GetContainer()->GetObject(),
+            .outgoing = displayed_group_->GetContainer()->GetObject() }
+    );
+    return 0;
+}
+
+void MainView::SeekSwipe(int32_t distance_px) {
+    transition_.Seek(distance_px);
+}
+
+void MainView::EndSwipe(bool commit) {
+    if(swipe_group_ == nullptr)
+        return;
+
+    if(commit) {
+        displayed_group_->Deactivate(true);
+        displayed_group_ = std::move(swipe_group_);
+        active_screen_group_id_ = displayed_group_->GetGroupId();
+    } else {
+        swipe_group_->Deactivate(true);
+        swipe_group_.reset();
+    }
+    transition_.Settle(commit);
 }
 
 std::vector<uint32_t> MainView::GetGroupIds() const {

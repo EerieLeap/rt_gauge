@@ -89,6 +89,10 @@ LOG_MODULE_REGISTER(ui_controller_logger);
 
 namespace {
 
+constexpr uint32_t GROUP_SLIDE_MS = 200;
+constexpr uint32_t OVERLAY_OPEN_MS = 180;
+constexpr uint32_t OVERLAY_CLOSE_MS = 160;
+
 // The object of the widget with this ID among a screen's widgets and, owned, theirs; null if there is none.
 // Recursive to the depth of the composition, which the validator holds to 8 levels.
 // NOLINTNEXTLINE(misc-no-recursion)
@@ -174,9 +178,14 @@ UiController::~UiController() {
 
     navigation_subscription_.reset();
 
-    // The dispatcher holds a raw pointer to a work queue destroyed before main_view_.
-    if(main_view_ != nullptr)
-        main_view_->SetRenderDispatcher(nullptr);
+    {
+        ScopedLvglLock lvgl_guard;
+        FinishSwipe();
+        ui_input_service_.reset();
+        // The dispatcher holds a raw pointer to a work queue destroyed before main_view_.
+        if(main_view_ != nullptr)
+            main_view_->SetRenderDispatcher(nullptr);
+    }
 
     // The registry outlives the controller. Widgets that are still drawing find nothing and show nothing.
     if(images_registered_)
@@ -266,7 +275,12 @@ int UiController::Initialize() {
 
     SubscribeToNavigation();
 
-    ui_input_service_ = std::make_shared<UiInputService>(navigation_service_);
+    UiInputService::SwipeHandler swipe_handler;
+    if(!IS_ENABLED(CONFIG_EERIE_LEAP_UI_INSTANT_NAVIGATION) && ui_render_work_queue_thread_ != nullptr)
+        swipe_handler = [this](const UiInputService::Swipe& swipe) {
+            return OnSwipe(swipe);
+        };
+    ui_input_service_ = std::make_shared<UiInputService>(navigation_service_, std::move(swipe_handler));
     if(ui_input_service_->Initialize(main_view_->GetContainer()->GetObject()) != 0)
         LOG_ERR("Failed to initialize the UI input service.");
 
@@ -356,6 +370,130 @@ void UiController::ConfigureGestures() {
         ui_input_service_->SetGestureMapping(LV_DIR_TOP, NavigationIntent::None);
         LOG_INF("Swipe up disabled: no overlay screen is configured.");
     }
+}
+
+bool UiController::OnSwipe(const UiInputService::Swipe& swipe) {
+    using Phase = UiInputService::Swipe::Phase;
+    if(swipe.phase == Phase::Cancel) {
+        FinishSwipe();
+        return true;
+    }
+    if(swipe.phase != Phase::Begin) {
+        if(swipe_ && !swipe_->released) {
+            swipe_->distance_px = swipe.distance_px;
+            swipe_->released = swipe.phase == Phase::Commit;
+            UpdateSwipe();
+        }
+        return true;
+    }
+    // A refused touch stays an ordinary press. Until its navigation lands, a released swipe still owns the view.
+    if(swipe_ || !main_view_->IsReady())
+        return false;
+
+    const auto overlay = navigation_service_->GetActiveOverlayId();
+    if(swipe.intent == NavigationIntent::NextGroup || swipe.intent == NavigationIntent::PreviousGroup) {
+        const auto direction = swipe.intent == NavigationIntent::NextGroup ? NavigationDirection::Left
+                                                                           : NavigationDirection::Right;
+        const auto target = navigation_service_->PeekAdjacentGroup(direction);
+        if(!target)
+            return false;
+        swipe_ = SwipePreview{ NavigationAction::ShowGroup, direction, *target, swipe.distance_px };
+    } else if(swipe.intent == NavigationIntent::ShowOverlay && !overlay && overlay_host_ != nullptr) {
+        swipe_ = SwipePreview{ NavigationAction::ShowOverlay, NavigationDirection::Up, swipe.argument,
+            swipe.distance_px };
+    } else if(swipe.intent == NavigationIntent::CloseOverlay && overlay && overlay_host_ != nullptr) {
+        swipe_ = SwipePreview{ NavigationAction::CloseOverlay, NavigationDirection::Down, *overlay, swipe.distance_px };
+    } else {
+        return false;
+    }
+
+    try {
+        ui_render_work_queue_thread_->Run([this, guard = rebuild_guard_] {
+            guard->Dispatch([this] {
+                ScopedLvglLock lvgl_guard;
+                try {
+                    PrepareSwipe();
+                } catch(const std::exception& error) {
+                    LOG_ERR("Failed to prepare a swipe. %s", error.what());
+                    FinishSwipe();
+                }
+            });
+        });
+    } catch(const std::exception& error) {
+        swipe_.reset();
+        LOG_ERR("Failed to queue a swipe. %s", error.what());
+        return false;
+    }
+
+    return true;
+}
+
+void UiController::PrepareSwipe() {
+    // A cancellation or rebuild can overtake this job. Only the most recent contact needs a view.
+    if(!swipe_ || swipe_->prepared)
+        return;
+
+    auto& swipe = *swipe_;
+    int result = 0;
+    if(swipe.action == NavigationAction::ShowGroup) {
+        result = main_view_->BeginSwipe(swipe.target, { swipe.direction, GROUP_SLIDE_MS });
+    } else if(swipe.action == NavigationAction::ShowOverlay) {
+        if(!ShowOverlay(swipe.target, swipe.direction, true))
+            result = -EIO;
+    } else {
+        result = overlay_host_->Pop({ swipe.direction, OVERLAY_CLOSE_MS, lv_anim_path_ease_in, true });
+    }
+    if(result != 0) {
+        LOG_ERR("Failed to prepare a swipe to %u (%d).", swipe.target, result);
+        swipe_.reset();
+        return;
+    }
+
+    swipe.prepared = true;
+    UpdateSwipe();
+}
+
+void UiController::UpdateSwipe() {
+    if(!swipe_ || !swipe_->prepared)
+        return;
+
+    const auto& swipe = *swipe_;
+    if(swipe.action == NavigationAction::ShowGroup)
+        main_view_->SeekSwipe(swipe.distance_px);
+    else
+        overlay_host_->SeekSwipe(swipe.distance_px);
+
+    if(!swipe.released)
+        return;
+
+    // Only release commits history and publishes navigation. The matching event finishes the existing slide.
+    int result = 0;
+    if(swipe.action == NavigationAction::ShowGroup)
+        result = navigation_service_->GoToGroup(swipe.target, swipe.direction);
+    else if(swipe.action == NavigationAction::ShowOverlay)
+        result = navigation_service_->ShowOverlay(swipe.target);
+    else
+        result = navigation_service_->CloseOverlay();
+    if(result != 0) {
+        LOG_WRN("Swipe navigation was refused (%d).", result);
+        FinishSwipe();
+    }
+}
+
+bool UiController::FinishSwipe(NavigationAction action, uint32_t target) {
+    if(ui_input_service_ != nullptr)
+        ui_input_service_->CancelSwipe();
+
+    const auto swipe = std::exchange(swipe_, std::nullopt);
+    if(!swipe || !swipe->prepared)
+        return false;
+
+    const bool commit = swipe->released && swipe->action == action && swipe->target == target;
+    if(swipe->action == NavigationAction::ShowGroup)
+        main_view_->EndSwipe(commit);
+    else
+        overlay_host_->EndSwipe(commit);
+    return commit;
 }
 
 int UiController::Start() {
@@ -449,6 +587,7 @@ int UiController::Reconfigure(std::shared_ptr<UiConfiguration> configuration, st
         // the usual one: this, then a widget's dispatch guard in its destructor.
         ScopedLvglLock lvgl_guard;
 
+        FinishSwipe();
         if(overlay_host_ != nullptr)
             overlay_host_->DismissAll();
 
@@ -567,26 +706,30 @@ void UiController::OnNavigationChanged(const NavigationEventChannel::EventMessag
         if(!action.has_value())
             return;
 
-        switch(static_cast<NavigationAction>(*action)) {
+        const auto navigation = static_cast<NavigationAction>(*action);
+        switch(navigation) {
             // An event is delivered some time after it was published, possibly after the UI was rebuilt and the
             // navigation started over (NavigationService::Reset()). The service holds what was asked for last,
             // so an event for anything else is stale: another request or a rebuild came after it.
-            case NavigationAction::ShowGroup:
-                if(auto screen_group_id = GetPayloadId(event, NavigationPayloadType::TargetGroupId);
-                    screen_group_id.has_value() && navigation_service_->GetActiveGroupId() == screen_group_id)
-                    ShowGroup(*screen_group_id, GetDirection(event));
-
+            case NavigationAction::ShowGroup: {
+                const auto group = GetPayloadId(event, NavigationPayloadType::TargetGroupId);
+                if(group && navigation_service_->GetActiveGroupId() == group && !FinishSwipe(navigation, *group))
+                    ShowGroup(*group, GetDirection(event));
                 break;
+            }
 
-            case NavigationAction::ShowOverlay:
-                if(auto screen_id = GetPayloadId(event, NavigationPayloadType::TargetScreenId);
-                    screen_id.has_value() && navigation_service_->GetActiveOverlayId() == screen_id)
-                    ShowOverlay(*screen_id, GetDirection(event));
-
+            case NavigationAction::ShowOverlay: {
+                const auto screen = GetPayloadId(event, NavigationPayloadType::TargetScreenId);
+                if(!screen || navigation_service_->GetActiveOverlayId() != screen)
+                    break;
+                if(!FinishSwipe(navigation, *screen) && !ShowOverlay(*screen, GetDirection(event)))
+                    navigation_service_->CloseOverlay();
                 break;
+            }
 
             case NavigationAction::CloseOverlay:
-                CloseOverlay(GetDirection(event));
+                if(!FinishSwipe(navigation, GetPayloadId(event, NavigationPayloadType::TargetScreenId).value_or(0)))
+                    CloseOverlay(GetDirection(event));
                 break;
 
             default:
@@ -600,7 +743,8 @@ void UiController::OnNavigationChanged(const NavigationEventChannel::EventMessag
 }
 
 void UiController::ShowGroup(uint32_t screen_group_id, NavigationDirection direction) {
-    if(main_view_->SetActiveGroup(screen_group_id, false, { .direction = direction, .duration_ms = 200 }) != 0)
+    if(main_view_->SetActiveGroup(screen_group_id, false, { .direction = direction, .duration_ms = GROUP_SLIDE_MS })
+        != 0)
         LOG_ERR("Failed to show screen group %u.", screen_group_id);
 
     // The view is the source of truth; reconcile the service's optimistic state.
@@ -608,23 +752,16 @@ void UiController::ShowGroup(uint32_t screen_group_id, NavigationDirection direc
         navigation_service_->SetActiveGroupId(*active_screen_group_id);
 }
 
-void UiController::ShowOverlay(uint32_t screen_id, NavigationDirection direction) {
-    // Every failure below has to tell navigation, whose overlay state blocks group
-    // switching until something closes it. That state clears as the call is made;
-    // only the matching Pop() comes back around through the bus.
+bool UiController::ShowOverlay(uint32_t screen_id, NavigationDirection direction, bool interactive) {
     if(overlay_host_ == nullptr) {
         LOG_ERR("No overlay host to show screen %u on.", screen_id);
-        navigation_service_->CloseOverlay();
-
-        return;
+        return false;
     }
 
     const auto configuration = FindOverlayConfiguration(screen_id);
     if(configuration == nullptr) {
         LOG_ERR("Screen %u is not a configured overlay.", screen_id);
-        navigation_service_->CloseOverlay();
-
-        return;
+        return false;
     }
 
     try {
@@ -632,35 +769,34 @@ void UiController::ShowOverlay(uint32_t screen_id, NavigationDirection direction
         const ScopedNewResource ext_heap(Mrm::GetExtPmr());
         auto screen_group = overlay_host_->CreateGroup(configuration->screen_group_id);
         auto screen = CreateScreen(configuration, screen_group->GetContainer());
-        if(screen == nullptr) {
-            navigation_service_->CloseOverlay();
-            return;
-        }
+        if(screen == nullptr)
+            return false;
 
         screen_group->AddScreen(std::move(screen));
 
-        if(overlay_host_->Push(std::move(screen_group), { .transition = { direction, 180, lv_anim_path_ease_out } })
-            != 0) {
+        if(overlay_host_->Push(
+               std::move(screen_group),
+               { .transition = { direction, OVERLAY_OPEN_MS, lv_anim_path_ease_out, interactive } }
+           ) != 0) {
             LOG_ERR("Failed to show overlay screen %u.", screen_id);
-            navigation_service_->CloseOverlay();
-            return;
+            return false;
         }
 
     } catch(const std::bad_alloc&) {
         LOG_ERR("Not enough memory to mount overlay screen %u.", screen_id);
-        navigation_service_->CloseOverlay();
-        return;
+        return false;
     }
 
     // This screen did not exist for the broadcast in Configure(), and settings owners
     // only publish on change, so its bindings would sit on their defaults.
     RequestSettingsState();
+    return true;
 }
 
 void UiController::CloseOverlay(NavigationDirection direction) {
     // -ENOENT is expected here: a failed show reconciles by asking navigation to close.
     if(overlay_host_ != nullptr)
-        overlay_host_->Pop({ direction, 160, lv_anim_path_ease_in });
+        overlay_host_->Pop({ direction, OVERLAY_CLOSE_MS, lv_anim_path_ease_in });
 }
 
 std::shared_ptr<NavigationService> UiController::GetNavigationService() const {
@@ -820,6 +956,7 @@ int UiController::ApplyPatchLocked(std::shared_ptr<UiConfiguration> patched, Pat
     if(configuration_ == nullptr || main_view_ == nullptr || patched == nullptr)
         return -EINVAL;
 
+    FinishSwipe();
     // Every overlay a change was made on, whether it is up now or not.
     std::vector<uint32_t> overlays_to_reshow;
     int outcome = 0;
@@ -911,6 +1048,9 @@ int UiController::ShowStoredConfiguration() {
 }
 
 void UiController::SetNavigationPinned(bool is_pinned) {
+    ScopedLvglLock lvgl_guard;
+    if(is_pinned)
+        FinishSwipe();
     if(ui_input_service_ != nullptr)
         ui_input_service_->SetNavigationEnabled(!is_pinned);
 }

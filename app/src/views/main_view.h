@@ -32,6 +32,7 @@ private:
     RenderDispatcher render_dispatcher_;
     // The last successful render stays on screen across any number of pending selections.
     std::shared_ptr<ScreenGroup> displayed_group_;
+    std::shared_ptr<ScreenGroup> swipe_group_;
     ViewTransition::Settings pending_transition_;
     ViewTransition transition_;
 
@@ -74,6 +75,11 @@ public:
     //        render dispatcher, so it is on screen when this returns and no frame shows without it.
     int SetActiveGroup(uint32_t screen_group_id, bool render_inline = false, ViewTransition::Settings transition = {});
     std::optional<uint32_t> GetActiveGroupId() const;
+
+    // Begin on the render queue. Selection and history still belong to the outgoing group until release.
+    int BeginSwipe(uint32_t screen_group_id, ViewTransition::Settings transition);
+    void SeekSwipe(int32_t distance_px);
+    void EndSwipe(bool commit);
 
     std::vector<uint32_t> GetGroupIds() const;
     std::shared_ptr<IScreen> GetScreen(uint32_t screen_id) const;

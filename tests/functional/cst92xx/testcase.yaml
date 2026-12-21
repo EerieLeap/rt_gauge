@@ -1,0 +1,7 @@
+tests:
+  functional.cst92xx:
+    tags:
+      - functional
+      - input
+    platform_allow:
+      - native_sim

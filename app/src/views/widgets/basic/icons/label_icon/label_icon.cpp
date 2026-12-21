@@ -60,6 +60,8 @@ int LabelIcon::DoRender() {
 
 lv_obj_t* LabelIcon::Create(lv_obj_t* parent) {
     auto* lv_icon = lv_obj_create(parent);
+    // Display only: a press falls through to the widget's frames, which carry a swipe up to the input root.
+    lv_obj_set_clickable(lv_icon, false);
     lv_obj_set_align(lv_icon, LV_ALIGN_CENTER);
     lv_obj_set_scrollable(lv_icon, false);
     lv_obj_set_style_bg_opa(lv_icon, LV_OPA_TRANSP, LV_PART_MAIN);

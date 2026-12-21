@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <memory>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -8,9 +9,11 @@
 #include <zephyr/ztest.h>
 
 #include "domain/sensor_domain/event_bus/sensor_events_channel.h"
+#include "domain/ui_domain/services/ui_input_service.h"
 #include "event_bus/event_channels.h"
 #include "subsys/event_bus/event_channel_id.h"
 #include "views/animations/view_animator.h"
+#include "views/widgets/basic/icon_widget/icon_widget.h"
 #include "views/widgets/basic/icons/shape_icon/oval_icon/oval_icon.h"
 #include "views/widgets/controls/button_control/button_control.h"
 #include "views/widgets/controls/slider_control/slider_control.h"
@@ -23,6 +26,7 @@ using namespace eerie_leap::domain::ui_domain::models;
 using namespace eerie_leap::domain::sensor_domain::event_bus;
 using namespace eerie_leap::views::widgets;
 using eerie_leap::domain::ui_domain::ScopedLvglLock;
+using eerie_leap::domain::ui_domain::services::UiInputService;
 using eerie_leap::subsys::event_bus::EventChannelId;
 using eerie_leap::views::animations::ViewAnimator;
 using eerie_leap::views::themes::ITheme;
@@ -1545,6 +1549,77 @@ ZTEST(widget_animations, test_presentation_preserves_button_bubbling_and_slider_
         pointer.Send(70, 48, LV_INDEV_STATE_RELEASED);
         zassert_equal(gestures, slider ? 0 : 1);
     }
+}
+
+ZTEST(widget_animations, test_drag_consumes_a_button_click_but_not_a_tap_or_slider_input) {
+    ScopedLvglLock lock;
+    Scene scene;
+    lv_obj_set_hidden(scene.widget.GetContainer()->GetObject(), true);
+    int commits = 0;
+    UiInputService input(std::make_shared<NavigationService>(), [&](const UiInputService::Swipe& swipe) {
+        if(swipe.phase == UiInputService::Swipe::Phase::Commit)
+            ++commits;
+        return true;
+    });
+    zassert_ok(input.Initialize(scene.root->GetObject()));
+    Pointer pointer;
+    {
+        TestButton button(2, scene.clip, WidgetContext{});
+        button.SetSizePx({ 96, 96 });
+        button.Configure(Configuration());
+        zassert_ok(button.Render());
+        button.OnActivated();
+        lv_obj_update_layout(scene.root->GetObject());
+        pointer.Click(48, 48);
+        zassert_equal(button.clicks, 1);
+        pointer.Send(16, 48, LV_INDEV_STATE_PRESSED);
+        pointer.Send(76, 48, LV_INDEV_STATE_PRESSED);
+        pointer.Send(76, 48, LV_INDEV_STATE_RELEASED);
+        zassert_equal(commits, 1);
+        zassert_equal(button.clicks, 1);
+    }
+    controls::SliderControl slider(3, scene.clip, WidgetContext{});
+    slider.SetSizePx({ 96, 96 });
+    slider.Configure(Configuration());
+    zassert_ok(slider.Render());
+    slider.OnActivated();
+    lv_obj_update_layout(scene.root->GetObject());
+    pointer.Send(16, 48, LV_INDEV_STATE_PRESSED);
+    pointer.Send(76, 48, LV_INDEV_STATE_PRESSED);
+    pointer.Send(76, 48, LV_INDEV_STATE_RELEASED);
+    zassert_equal(commits, 1, "A slider owns its drag");
+}
+
+// A text icon draws a box of its own; a drag that starts on it must still reach the swipe root.
+ZTEST(widget_animations, test_a_drag_from_a_label_icon_reaches_the_swipe_root) {
+    ScopedLvglLock lock;
+    Scene scene;
+    lv_obj_set_hidden(scene.widget.GetContainer()->GetObject(), true);
+    int begins = 0;
+    UiInputService input(std::make_shared<NavigationService>(), [&](const UiInputService::Swipe& swipe) {
+        if(swipe.phase == UiInputService::Swipe::Phase::Begin)
+            ++begins;
+        return true;
+    });
+    zassert_ok(input.Initialize(scene.root->GetObject()));
+    auto configuration = Configuration();
+    configuration->properties[WidgetPropertyType::ICON_TYPE] = static_cast<int>(IconType::Label);
+    configuration->properties[WidgetPropertyType::LABEL] = std::pmr::string("RPM");
+    basic::IconWidget icon(2, scene.clip, WidgetContext{});
+    icon.SetSizePx({ EXTENT, EXTENT });
+    icon.Configure(configuration);
+    zassert_ok(icon.Render());
+    icon.OnActivated();
+    lv_obj_update_layout(scene.root->GetObject());
+    lv_area_t box;
+    lv_obj_get_coords(icon.GetIconContainer()->GetObject(), &box);
+    const int32_t x = (box.x1 + box.x2) / 2;
+    const int32_t y = (box.y1 + box.y2) / 2;
+    Pointer pointer;
+    pointer.Send(x, y, LV_INDEV_STATE_PRESSED);
+    pointer.Send(x - 20, y, LV_INDEV_STATE_PRESSED);
+    pointer.Send(x - 20, y, LV_INDEV_STATE_RELEASED);
+    zassert_equal(begins, 1);
 }
 
 ZTEST(widget_animations, test_overlapping_children_compose_presentation_and_user_opacity_once) {

@@ -1,0 +1,7 @@
+&i2c0 {
+	cst92xx: touchscreen@5a {
+		compatible = "hynitron,cst92xx";
+		reg = <0x5a>;
+		irq-gpios = <&gpio0 11 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+	};
+};

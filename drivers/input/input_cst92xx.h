@@ -42,8 +42,8 @@ struct cst92xx_data {
 	struct input_common_data common;
 	/** Device pointer. */
 	const struct device *dev;
-	/** Work queue (for deferred read). */
-	struct k_work work;
+	struct k_work_delayable read_work;
+	struct k_work_delayable release_work;
 	/** Last contact state reported to the input subsystem. */
 	bool pressed;
 	/** Hardware contact id the current press is following. */

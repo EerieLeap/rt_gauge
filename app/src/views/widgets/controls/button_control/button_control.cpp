@@ -124,6 +124,7 @@ int ButtonControl::DoRender() {
     font_ = TextFont::Acquire(*properties_, context_.font_cache);
 
     lv_button_ = lv_button_create(content_frame_->GetObject());
+    lv_obj_set_event_bubble(lv_button_, true);
 
     lv_obj_set_size(lv_button_, lv_pct(100), lv_pct(100));
     lv_obj_center(lv_button_);

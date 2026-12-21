@@ -74,6 +74,8 @@ Frame Frame::CreateWrapped(lv_obj_t* object) {
 
     // A scrollable layout container makes LVGL treat drags as scrolling and never emits a gesture.
     lv_obj_set_scrollable(frame, false);
+    // Pointer samples, unlike LV_EVENT_GESTURE, only travel up through event-bubbling objects.
+    lv_obj_set_event_bubble(frame, true);
 
     return Frame::Create(frame);
 }

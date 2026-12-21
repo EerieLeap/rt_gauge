@@ -144,25 +144,49 @@ int OverlayHost::Pop(ViewTransition::Settings transition) {
     if(entries_.empty())
         return -ENOENT;
 
-    if(closing_ != nullptr)
+    if(closing_ != nullptr || transition.interactive)
         transition_.Finish();
 
+    const auto& top = entries_.back();
+    const ViewTransition::Targets targets{ .outgoing = top->screen_group->GetContainer()->GetObject(),
+        .scrim = top->scrim != nullptr ? top->scrim->GetObject() : nullptr };
+    if(transition.interactive) {
+        // A drag can still turn around. Keep the entry and its controls until dismissal is committed.
+        transition_.Start(transition, targets);
+    } else {
+        RetireTop();
+        transition_.Start(transition, targets, ExitCompleted, this);
+    }
+
+    return 0;
+}
+
+void OverlayHost::RetireTop() {
     closing_ = std::move(entries_.back());
     entries_.pop_back();
     closing_->Deactivate(true);
-    transition_.Start(
-        transition,
-        { .outgoing = closing_->screen_group->GetContainer()->GetObject(),
-            .scrim = closing_->scrim != nullptr ? closing_->scrim->GetObject() : nullptr },
-        [](void* context) noexcept {
-            auto* host = static_cast<OverlayHost*>(context);
-            host->closing_.reset();
-            host->UpdateVisibility();
-        },
-        this
-    );
+}
 
-    return 0;
+void OverlayHost::ExitCompleted(void* context) noexcept {
+    auto* host = static_cast<OverlayHost*>(context);
+    host->closing_.reset();
+    host->UpdateVisibility();
+}
+
+void OverlayHost::SeekSwipe(int32_t distance_px) {
+    transition_.Seek(distance_px);
+}
+
+void OverlayHost::EndSwipe(bool commit) {
+    if(!transition_.IsInteractive())
+        return;
+
+    if(transition_.IsEntering() == commit) {
+        transition_.Settle(commit);
+    } else {
+        RetireTop();
+        transition_.Settle(commit, ExitCompleted, this);
+    }
 }
 
 void OverlayHost::DismissAll() {

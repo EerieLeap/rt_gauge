@@ -92,7 +92,7 @@ void NavigationService::PopHistory() {
         --history_count_;
 }
 
-std::optional<size_t> NavigationService::GetActiveIndex() const {
+std::optional<uint32_t> NavigationService::AdjacentGroup(NavigationDirection direction) const {
     if(!active_screen_group_id_.has_value())
         return std::nullopt;
 
@@ -100,7 +100,21 @@ std::optional<size_t> NavigationService::GetActiveIndex() const {
     if(it == screen_group_ids_.end())
         return std::nullopt;
 
-    return static_cast<size_t>(std::distance(screen_group_ids_.begin(), it));
+    const auto index = static_cast<size_t>(std::distance(screen_group_ids_.begin(), it));
+    const auto count = screen_group_ids_.size();
+    const auto step = direction == NavigationDirection::Left ? 1U : count - 1;
+    return screen_group_ids_[(index + step) % count];
+}
+
+std::optional<uint32_t> NavigationService::PeekAdjacentGroup(NavigationDirection direction) const {
+    k_mutex_lock(&lock_, K_FOREVER);
+    std::optional<uint32_t> target;
+    if(!active_overlay_screen_id_
+        && screen_group_ids_.size() > 1
+        && (direction == NavigationDirection::Left || direction == NavigationDirection::Right))
+        target = AdjacentGroup(direction);
+    k_mutex_unlock(&lock_);
+    return target;
 }
 
 int NavigationService::RequestGroup(
@@ -152,39 +166,28 @@ int NavigationService::GoToGroup(uint32_t screen_group_id, NavigationDirection d
     return res;
 }
 
-int NavigationService::Next() {
+int NavigationService::Step(NavigationDirection direction) {
     std::optional<uint32_t> screen_group_to_publish;
 
     k_mutex_lock(&lock_, K_FOREVER);
 
     int res = -ENOENT;
-    if(auto index = GetActiveIndex())
-        res = RequestGroup(screen_group_ids_[(*index + 1) % screen_group_ids_.size()], true, screen_group_to_publish);
+    if(auto target = AdjacentGroup(direction))
+        res = RequestGroup(*target, true, screen_group_to_publish);
 
     k_mutex_unlock(&lock_);
 
-    PublishGroup(screen_group_to_publish, NavigationDirection::Left);
+    PublishGroup(screen_group_to_publish, direction);
 
     return res;
 }
 
+int NavigationService::Next() {
+    return Step(NavigationDirection::Left);
+}
+
 int NavigationService::Previous() {
-    std::optional<uint32_t> screen_group_to_publish;
-
-    k_mutex_lock(&lock_, K_FOREVER);
-
-    int res = -ENOENT;
-    if(auto index = GetActiveIndex())
-        res = RequestGroup(
-            screen_group_ids_[(*index + screen_group_ids_.size() - 1) % screen_group_ids_.size()], true,
-            screen_group_to_publish
-        );
-
-    k_mutex_unlock(&lock_);
-
-    PublishGroup(screen_group_to_publish, NavigationDirection::Right);
-
-    return res;
+    return Step(NavigationDirection::Right);
 }
 
 int NavigationService::Back() {

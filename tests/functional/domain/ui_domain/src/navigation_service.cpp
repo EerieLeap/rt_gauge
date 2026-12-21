@@ -189,6 +189,17 @@ ZTEST(navigation_service, test_two_groups_can_reach_the_same_target_in_either_di
     zassert_equal(probe.Direction(), NavigationDirection::Right);
 }
 
+ZTEST(navigation_service, test_preview_uses_wrapped_neighbors_without_changing_selection_or_history) {
+    NavigationService service;
+    Configure(service, { 7, 2, 5 }, 2);
+    zassert_true(service.PeekAdjacentGroup(NavigationDirection::Right) == 7);
+    zassert_true(service.PeekAdjacentGroup(NavigationDirection::Left) == 5);
+    zassert_equal(ActiveGroupId(service), 2U);
+    zassert_equal(service.Back(), -ENOENT);
+    zassert_ok(service.ShowOverlay(3));
+    zassert_false(service.PeekAdjacentGroup(NavigationDirection::Left).has_value());
+}
+
 ZTEST(navigation_service, test_the_groups_are_ordered_by_id_not_by_insertion) {
     NavigationService service;
     Configure(service, { 7, 2, 5 }, 2);
