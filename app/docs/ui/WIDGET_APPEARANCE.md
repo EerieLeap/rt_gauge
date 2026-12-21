@@ -201,21 +201,21 @@ must be measured for the intended widget sizes and simultaneous effects.
 Navigation moves a whole screen group, not its individual widgets. Next and
 Go To slide left, Previous and Back slide right (200 ms), including when
 wrapping around. The current group stays still while the incoming one starts
-half a display width away, completely transparent, and slides to the center
-at full opacity. On a round panel (`CONFIG_GAUGE_ROUND_PANEL`, including the
-1.75-inch AMOLED) the moving content is clipped to a circle. At rest the panel
-itself hides the corners.
+three quarters of a display width away, completely transparent, and slides to
+the center at full opacity. On a round panel (`CONFIG_GAUGE_ROUND_PANEL`,
+including the 1.75-inch AMOLED) the moving content is clipped to a circle.
+At rest the panel itself hides the corners.
 
 Swipe up opens the configured overlay with the lowest screen ID. It slides up
 the full display height (180 ms); swipe down closes it (160 ms). The stationary
 modal scrim fades with it and only accepts dismissal taps that start after the
 slide finishes.
 
-After 8 pixels of movement a touch locks to its dominant direction. The moving
-group follows the finger one pixel for one pixel, up to the half-width or
-full-height travel above. Holding still pauses the transition; dragging back
-reverses it. Release after a quarter of the display width or height, or with a
-quick flick, to finish. Otherwise it slides back without changing navigation
+After 8 pixels of movement a touch locks to its dominant direction. Screen groups
+follow the finger one pixel for one pixel for up to 75% of the display width;
+overlays travel up to the full height. Holding still pauses the transition;
+dragging back reverses it. Release after a quarter of the display width or
+height, or with a quick flick, to finish. Otherwise it slides back without changing
 history. Only the remaining distance is animated. A drag that moves a group or
 an overlay does not click the plain button it started on. A drag with nothing
 to move, such as a sideways drag on the only group or a downward drag with no

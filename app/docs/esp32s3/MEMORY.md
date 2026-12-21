@@ -106,6 +106,9 @@ and it replaces the stock `partitions_0x0_amp_16M` table completely (no APP CPU 
   clipping (1,302,936 B total). Capture runs on the renderer stack and leaves at least two simple layer buffers
   in the budget. If the images do not fit, LVGL draws the live views. The compositor blends and swaps directly
   into the current draw area, not into a third frame buffer. Completion, interruption and rebuild release the images.
+- The LVGL pointer queue uses 1,920 B of internal RAM (24 reports). The first swipe to a group can span 20 touch
+  reports while the renderer finishes a frame, the render work queue builds the group and LVGL takes its snapshots.
+  A full queue drops the next report, even if it is the finger lift.
 - Code grows the PSRAM in use in steps of 64 KB: the text copy is rounded up to a 64 KB page, rodata starts on the next
   page, and external RAM starts on the page after the rodata. So check both slacks, the text page's and the rodata
   page's (`app/zephyr/zephyr.map`), not only the margin. On 2026-11-10 the production image had 43,712 B of text slack,

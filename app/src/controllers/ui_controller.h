@@ -99,7 +99,9 @@ private:
     // The first render of a screen group builds its whole LVGL tree, so it gets
     // a stack of its own instead of running on the event bus worker.
     static constexpr int UI_RENDER_WORK_QUEUE_STACK_SIZE = CONFIG_EERIE_LEAP_UI_RENDER_WORK_QUEUE_STACK_SIZE;
-    static constexpr int UI_RENDER_WORK_QUEUE_PRIORITY = 9;
+    // Live indicators can keep the renderer runnable every frame. Swipe preparation must
+    // get the LVGL lock between frames rather than wait for the renderer to sleep.
+    static constexpr int UI_RENDER_WORK_QUEUE_PRIORITY = UiRendererService::PRIORITY - 1;
 
     std::shared_ptr<IFsService> fs_service_;
     std::shared_ptr<WorkQueueThread> config_work_queue_thread_;

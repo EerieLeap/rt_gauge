@@ -185,7 +185,7 @@ ZTEST(main_view, test_an_already_rendered_group_does_not_queue_work) {
     zassert_equal(first->render_count, 1);
 }
 
-ZTEST(main_view, test_slide_waits_for_render_then_fades_in_from_half_width_over_the_current_group) {
+ZTEST(main_view, test_slide_waits_for_render_then_fades_in_from_three_quarters_width_over_the_current_group) {
     MainView view;
     DeferredRenderQueue queue;
     auto first = AddScreen(view, 0, 0);
@@ -196,7 +196,7 @@ ZTEST(main_view, test_slide_waits_for_render_then_fades_in_from_half_width_over_
 
     auto* outgoing = view.GetGroupContainer(0)->GetObject();
     auto* incoming = view.GetGroupContainer(1)->GetObject();
-    const auto width = lv_display_get_horizontal_resolution(nullptr);
+    const auto travel = lv_display_get_horizontal_resolution(nullptr) * 3 / 4;
     zassert_ok(view.SetActiveGroup(1, false, { NavigationDirection::Left, 200, lv_anim_path_linear }));
     AdvanceTransition(outgoing, 250);
     zassert_equal(first->deactivated_count, 1);
@@ -205,14 +205,14 @@ ZTEST(main_view, test_slide_waits_for_render_then_fades_in_from_half_width_over_
 
     queue.RunAll();
     lv_obj_update_layout(incoming);
-    zassert_equal(lv_obj_get_x(incoming), width / 2);
+    zassert_equal(lv_obj_get_x(incoming), travel);
     // Not drawn yet, but not hidden from its widgets either: they keep processing from the first frame.
     zassert_true(lv_obj_get_style_opa_layered(incoming, LV_PART_MAIN) <= LV_OPA_MIN);
     zassert_true(Frame::IsVisibleInHierarchy(incoming));
     AdvanceTransition(incoming, 100);
     zassert_false(lv_obj_is_hidden(outgoing));
     zassert_false(lv_obj_is_hidden(incoming));
-    zassert_equal(lv_obj_get_x(incoming), width / 4);
+    zassert_equal(lv_obj_get_x(incoming), travel / 2);
     zassert_within(lv_obj_get_style_opa_layered(incoming, LV_PART_MAIN), 128, 2);
     zassert_equal(lv_obj_get_x(outgoing), 0);
     zassert_equal(lv_obj_get_style_opa_layered(outgoing, LV_PART_MAIN), LV_OPA_COVER);
@@ -225,7 +225,7 @@ ZTEST(main_view, test_slide_waits_for_render_then_fades_in_from_half_width_over_
 
     zassert_ok(view.SetActiveGroup(0, false, { NavigationDirection::Right, 200 }));
     lv_obj_update_layout(outgoing);
-    zassert_equal(lv_obj_get_x(outgoing), -(width / 2));
+    zassert_equal(lv_obj_get_x(outgoing), -travel);
     zassert_true(lv_obj_get_index(outgoing) > lv_obj_get_index(incoming));
 }
 
@@ -251,12 +251,12 @@ ZTEST(main_view, test_moving_group_blends_its_children_once_and_clips_to_the_pan
         lv_snapshot_take(root, LV_COLOR_FORMAT_ARGB8888), lv_draw_buf_destroy
     );
     zassert_not_null(pixels);
-    // (22, 4) is inside the stationary circle, but outside the one entering from x = 16.
-    zassert_within(views_test::PixelRow(*pixels, 32)[22].red, 128, 8);
+    // (30, 4) is inside the stationary circle, but outside the one entering from x = 24.
+    zassert_within(views_test::PixelRow(*pixels, 32)[30].red, 128, 8);
     if(IS_ENABLED(CONFIG_GAUGE_ROUND_PANEL))
-        zassert_equal(views_test::PixelRow(*pixels, 4)[22].red, 0);
+        zassert_equal(views_test::PixelRow(*pixels, 4)[30].red, 0);
     else
-        zassert_within(views_test::PixelRow(*pixels, 4)[22].red, 128, 8);
+        zassert_within(views_test::PixelRow(*pixels, 4)[30].red, 128, 8);
 }
 
 #ifdef CONFIG_GAUGE_TRANSITION_CACHE
@@ -269,29 +269,29 @@ ZTEST(main_view, test_drag_reuses_the_cache_and_settles_only_the_remaining_dista
     zassert_ok(view.Render());
     zassert_ok(view.BeginSwipe(1, { NavigationDirection::Left, 200 }));
     auto* incoming = view.GetGroupContainer(1)->GetObject();
-    view.SeekSwipe(16);
+    view.SeekSwipe(24);
     lv_timer_handler();
     panel.Advance(400);
-    zassert_equal(lv_obj_get_x(incoming), 16);
+    zassert_equal(lv_obj_get_x(incoming), 24);
     zassert_equal(lv_obj_get_child_count(lv_screen_active()), 2);
     view.SeekSwipe(60);
     panel.Advance(50);
     zassert_equal(lv_obj_get_x(incoming), 0);
     zassert_true(view.GetActiveGroupId() == 0);
-    view.SeekSwipe(8);
+    view.SeekSwipe(12);
     view.EndSwipe(false);
     panel.Advance(25);
-    zassert_true(lv_obj_get_x(incoming) > 24 && lv_obj_get_x(incoming) < 32);
+    zassert_true(lv_obj_get_x(incoming) > 36 && lv_obj_get_x(incoming) < 48);
     panel.Advance(25);
     zassert_true(lv_obj_is_hidden(incoming));
     zassert_equal(lv_obj_get_child_count(lv_screen_active()), 1);
     zassert_equal(second->deactivated_count, 1);
 
     zassert_ok(view.BeginSwipe(1, { NavigationDirection::Left, 200 }));
-    view.SeekSwipe(24);
+    view.SeekSwipe(36);
     view.EndSwipe(true);
     panel.Advance(25);
-    zassert_true(lv_obj_get_x(incoming) > 0 && lv_obj_get_x(incoming) < 8);
+    zassert_true(lv_obj_get_x(incoming) > 0 && lv_obj_get_x(incoming) < 12);
     panel.Advance(25);
     zassert_equal(lv_obj_get_x(incoming), 0);
     zassert_true(view.GetActiveGroupId() == 1);
@@ -313,7 +313,7 @@ ZTEST(main_view, test_cached_slide_composites_in_panel_byte_order_and_restores_t
     lv_obj_set_style_bg_opa(entering, LV_OPA_COVER, LV_PART_MAIN);
 
     panel.Advance(100);
-    zassert_equal(panel.Pixel(22, 4), 0xf800, "Outside the moving circle");
+    zassert_equal(panel.Pixel(30, 4), 0xf800, "Outside the moving circle");
     zassert_equal(panel.Pixel(32, 32), 0x780f, "Half red, half blue");
     lv_obj_set_style_bg_color(entering, lv_color_hex(0x00ff00), LV_PART_MAIN);
     panel.Advance(50);

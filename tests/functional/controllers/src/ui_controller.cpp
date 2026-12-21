@@ -824,20 +824,63 @@ ZTEST(ui_controller, test_drag_tracks_the_finger_without_a_clock_and_can_be_undo
     {
         ScopedLvglLock lvgl_guard;
         auto* incoming = lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 0), -1);
-        zassert_equal(lv_obj_get_x(incoming), 233 - 40);
-        zassert_within(lv_obj_get_style_opa_layered(incoming, LV_PART_MAIN), 44, 1);
+        const auto travel = lv_display_get_horizontal_resolution(nullptr) * 3 / 4;
+        zassert_equal(lv_obj_get_x(incoming), travel - 40);
+        zassert_within(lv_obj_get_style_opa_layered(incoming, LV_PART_MAIN), 40 * LV_OPA_COVER / travel, 1);
         finger.Move(140, 231);
         lv_obj_update_layout(incoming);
-        zassert_equal(lv_obj_get_x(incoming), 233 - 180);
+        zassert_equal(lv_obj_get_x(incoming), travel - 180);
         finger.Move(300, 230);
         lv_obj_update_layout(incoming);
-        zassert_equal(lv_obj_get_x(incoming), 233 - 20);
+        zassert_equal(lv_obj_get_x(incoming), travel - 20);
         finger.Lift();
     }
     k_msleep(SETTLE_MS);
     zassert_true(Navigation().GetActiveGroupId() == FIRST_GROUP_ID);
     ScopedLvglLock lvgl_guard;
     zassert_true(lv_obj_is_hidden(lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 0), -1)));
+}
+
+ZTEST(ui_controller, test_swipe_preview_does_not_wait_for_an_idle_renderer) {
+    struct Drag {
+        Touch finger;
+        int passes = 0;
+        bool preview_visible = false;
+    } drag;
+
+    // On the S3 a 33 ms redraw leaves the 16 ms timer due again. native_sim needs
+    // an explicit frame cost to advance time without putting the renderer to sleep.
+    lv_timer_t* busy = nullptr;
+    {
+        ScopedLvglLock lvgl_guard;
+        busy = lv_timer_create(
+            [](lv_timer_t* timer) {
+                auto& state = *static_cast<Drag*>(lv_timer_get_user_data(timer));
+                if(++state.passes == 1) {
+                    state.finger.Move(320, 230);
+                    state.finger.Move(160, 230);
+                }
+                if(state.passes < 4) {
+                    lv_obj_invalidate(lv_screen_active());
+                    k_busy_wait(33'000);
+                    return;
+                }
+                auto* incoming = lv_obj_get_child(lv_obj_get_child(lv_screen_active(), 0), -1);
+                state.preview_visible = !lv_obj_is_hidden(incoming)
+                    && lv_obj_get_style_translate_x(incoming, LV_PART_MAIN) > 0;
+                state.finger.Lift();
+                lv_timer_pause(timer);
+            },
+            16, &drag
+        );
+    }
+    k_msleep(SETTLE_MS);
+    {
+        ScopedLvglLock lvgl_guard;
+        lv_timer_delete(busy);
+    }
+    zassert_true(drag.preview_visible, "The incoming group must follow the finger before release");
+    zassert_true(Navigation().GetActiveGroupId() == SECOND_GROUP_ID);
 }
 
 ZTEST(ui_controller, test_short_hold_cancels_but_a_short_flick_commits_once) {

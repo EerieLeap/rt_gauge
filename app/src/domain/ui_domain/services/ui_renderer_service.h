@@ -20,7 +20,6 @@ using eerie_leap::subsys::threading::Thread;
 class UiRendererService : public IThread {
 private:
     static constexpr int STACK_SIZE = CONFIG_EERIE_LEAP_UI_RENDERER_THREAD_STACK_SIZE;
-    static constexpr int PRIORITY = 8;
 
     std::unique_ptr<Thread> thread_;
 
@@ -47,6 +46,8 @@ private:
     static void DisplayInvalidateCb(lv_event_t* e);
 
 public:
+    static constexpr int PRIORITY = 8;
+
     UiRendererService();
     ~UiRendererService() override;
     UiRendererService(const UiRendererService&) = delete;
