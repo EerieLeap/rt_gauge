@@ -1,17 +1,14 @@
 # Image files
 
-An image icon (`IconType` `Image`) draws a file of the `images` asset kind
-(`ui_assets/images`). The kind holds three forms, told apart by their extension:
+The `images` asset kind (`ui_assets/images`) accepts two file types:
 
 | Extension | What the file is | Its size comes from |
 | --- | --- | --- |
-| `.lvimg` | LVGL 9's binary image file: a 12-byte header, then the pixels. It describes itself. | the file's header |
-| `.bin` | The older form: the pixels alone, in the one colour format `KINDS` reports as `fmt`. | the widget's `IMG_WIDTH` and `IMG_HEIGHT` |
+| `.lvimg` | LVGL 9 binary image, drawn by an image icon (`IconType` `Image`). | the file's header |
 | `.svg` | An SVG document, drawn by an SVG icon (see [SVG icons](SVG_ICONS.md)). | the document |
 
-The extension is the format; the unit never guesses it from the bytes. A raw `.bin` whose first bytes
-happen to read as a header is still raw pixels, and an old unit that does not list `.lvimg` refuses the
-name instead of drawing a header as pixels.
+Each icon checks the extension, ignoring ASCII case, before reading the file. Existing `.bin` files
+remain on the volume unchanged. The gauge neither lists nor manages them, and references draw nothing.
 
 ## The `.lvimg` file
 
@@ -95,16 +92,14 @@ rule broken is reported, in this order:
 
 ## On the wire
 
-The `assets` group (see rt_core's `docs/smp.md`) carries the image facts additively; a client that knows
-none of them works as it did.
+The `assets` group (see rt_core's `docs/smp.md`) reports the following image information:
 
-- **`KINDS`.** The images entry lists `.lvimg` in `ext`, and adds `fmts`, the colour formats a `.lvimg` may
-  be in, and `cmps`, the compression methods, where the unit decompresses. A unit whose `ext` lacks
-  `.lvimg` is older firmware that takes only `.bin`. `fmt` stays, as the format of the raw `.bin`.
+- **`KINDS`.** The images entry lists `.lvimg` and `.svg` in `ext`. `fmt` identifies the display's native
+  format with alpha (RGB565A8 on 16-bit builds, AL88 on 8-bit builds). `fmts` lists the formats a `.lvimg`
+  may use, and `cmps` lists compression methods where the unit decompresses.
 - **`LIST`.** The entry of a `.lvimg` whose header reads carries `img: {w, h, cf, cmp?}`: the width, the
   height, the colour format, and the compression method only when the file is compressed. A client can
-  describe a file it has not downloaded. The entry of a `.bin`, an `.svg`, and of a file put on the volume
-  some other way whose header does not read, has no `img`.
+  describe a file it has not downloaded. SVG documents and files with invalid headers have no `img`.
 - **`WRITE`.** The unit judges the header as soon as it holds it, which is the first chunk for any real
   client, before the rest of the file crosses the link. A file that is no image the unit draws is refused
   with `BAD_CONTENT` (18), and the error carries the reason as `msg`. The first chunk's checks run in this
@@ -112,8 +107,8 @@ none of them works as it did.
   (`TOO_LARGE`), the content (`BAD_CONTENT`), `IN_USE`, `BUSY`, `NO_SPACE`. A client that splits the header
   over several chunks is refused on the chunk that completes it, and the staged file is deleted. The last
   chunk is not checked again: its CRC-32 proves the bytes are those the header described.
-- **`RENAME`.** A rename keeps the name's extension: `a.bin` cannot become `a.lvimg`, which would turn
-  raw pixels into an image file without the header check. It is refused with `BAD_NAME`, for every kind.
+- **`RENAME`.** Both names must be valid and have the same extension. Renaming `a.svg` to `a.lvimg`
+  would bypass the header check and is refused with `BAD_NAME`.
 
 ### What `BAD_CONTENT` says
 
@@ -137,8 +132,8 @@ none of them works as it did.
 
 ## How an image icon draws a file
 
-- **A `.lvimg` is drawn at its own size and format.** The icon reads the header, so `IMG_WIDTH` and
-  `IMG_HEIGHT` are not read for it: a widget that kept them from the `.bin` days changes nothing.
+- **A `.lvimg` is drawn at its own size and format.** Only the header supplies these values. Widget
+  property IDs 17 and 18 are retired; stored values and bindings for those IDs are ignored.
 - **One copy for every widget that shows the file.** The pixels are loaded once into RAM, aligned for the
   draw units, and shared by every icon that names the file. Three widgets on one background hold it once,
   not three times. The copy is released when the last icon lets go of it.
@@ -149,8 +144,6 @@ none of them works as it did.
   it again, or a valid file under the same name, and the next build draws it.
 - **A name with another extension** on an image icon (an `.svg`) draws nothing and logs once. Use an SVG icon
   for a document.
-- **A `.bin` keeps the older path exactly.** `IMG_WIDTH` and `IMG_HEIGHT` give the size, the file must hold
-  at least that many pixels in the `fmt` the kind reports, and each icon keeps a copy of its own.
 
 The icon sizes itself to the image, centred in the widget's box, antialiased, as before. Anchor points and
 rotation follow the drawn size.
@@ -178,20 +171,3 @@ python3 tools/smp_can_client.py --serial /dev/ttyACM0 assets put images backgrou
 The converter writes the header the unit wants, so nothing is cut off; only the name changes. Add
 `--compress LZ4` where `assets kinds` lists `cmps`. `assets ls images` shows what the unit read from each
 header (`466x466 RGB565`).
-
-## The older `.bin`
-
-A raw `.bin` is the pixels alone. Its size is the widget's `IMG_WIDTH` × `IMG_HEIGHT` and its format the
-one `fmt` reports (RGB565A8 on a 16-bit build, AL88 on an 8-bit one), with a byte of alpha for every pixel
-even where the picture is opaque. A file shorter than that draws nothing; one of another width draws as
-stripes. It is made from the converter's output by cutting off the 12-byte header, and it is uploaded and
-listed as before. Existing `.bin` files are not touched or converted: the unit converts nothing, and a
-configuration that names one keeps drawing it. A client that knows nothing of `.lvimg` keeps working.
-
-## Downgrading
-
-A unit taken back to firmware from before `.lvimg` does not list the `.lvimg` names (they fail that
-firmware's name check), and its icons draw nothing for them. The files stay on the volume and take their
-room until firmware that lists them is installed again and they are deleted, or the volume is erased. Where
-the room matters, delete the `.lvimg` files before a downgrade, and upload `.bin` files for the older
-firmware.

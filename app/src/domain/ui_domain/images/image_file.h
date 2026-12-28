@@ -15,6 +15,7 @@ namespace eerie_leap::domain::ui_domain::images {
 
 /// The extension of an image file that describes itself: the extension is the format, and nothing guesses from content.
 inline constexpr std::string_view IMAGE_FILE_EXTENSION = ".lvimg";
+inline constexpr std::string_view SVG_FILE_EXTENSION = ".svg";
 /// The bytes a head may need: the image header, then LVGL's compressed-data header.
 inline constexpr size_t IMAGE_FILE_HEAD_SIZE = 24;
 
@@ -46,7 +47,7 @@ struct ImageFileRules {
     uint32_t max_pixel_bytes = 0;
 
     /// This build's: the display's two formats (RGB565 and RGB565A8 with LV_COLOR_DEPTH 16, L8 and AL88 with 8) and
-    /// the images kind's cap, CONFIG_EERIE_LEAP_UI_IMAGE_MAX_SIZE. No build decompresses yet.
+    /// the images kind's cap, CONFIG_EERIE_LEAP_UI_IMAGE_MAX_SIZE. LZ4 is optional.
     static const ImageFileRules& OfThisBuild();
 };
 
@@ -86,6 +87,7 @@ ParseImageFileHead(std::span<const uint8_t> head, size_t file_length, const Imag
 
 /// Whether @p name ends in IMAGE_FILE_EXTENSION, ASCII case ignored, as the assets group compares names.
 bool IsImageFileName(std::string_view name);
+bool IsSvgFileName(std::string_view name);
 
 /// The facts LIST gives of @p head.
 eerie_leap::subsys::assets::AssetImageInfo ToAssetImageInfo(const ImageFileHead& head);

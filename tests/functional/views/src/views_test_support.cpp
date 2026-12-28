@@ -8,6 +8,7 @@
 #include <lvgl.h>
 #include <zephyr/ztest.h>
 
+#include "domain/ui_domain/images/image_asset_provider.h"
 #include "subsys/assets/asset_provider.h"
 #include "subsys/device_tree/dt_fs.h"
 #include "subsys/fs/services/fs_service.h"
@@ -46,7 +47,6 @@ constexpr int32_t BUFFER_LINES = 10;
 constexpr int32_t MAX_BYTES_PER_PIXEL = 4;
 
 // A provider keeps only a span of its extensions.
-constexpr std::array<std::string_view, 2> IMAGE_EXTENSIONS{ ".bin", ".svg" };
 constexpr std::array<std::string_view, 1> ANIMATION_EXTENSIONS{ ".json" };
 constexpr std::array<std::string_view, 1> FONT_EXTENSIONS{ ".ttf" };
 
@@ -264,16 +264,20 @@ std::shared_ptr<AssetStore> MakeAssetStore(std::string_view directory) {
 std::shared_ptr<AssetsManager>
 MakeAssetsManager(AssetKind kind, std::shared_ptr<AssetStore> store, std::span<const BuiltInAsset> built_ins) {
     zassert_true(kind == AssetKind::IMAGES || kind == AssetKind::ANIMATIONS || kind == AssetKind::FONTS);
-    const bool is_image = kind == AssetKind::IMAGES;
-    const bool is_font = kind == AssetKind::FONTS;
-
     auto assets = std::make_shared<AssetsManager>();
+    if(kind == AssetKind::IMAGES) {
+        auto provider = eerie_leap::domain::ui_domain::images::MakeImageAssetProvider(std::move(store));
+        provider.built_ins = built_ins;
+        zassert_true(assets->Register(std::move(provider)));
+        return assets;
+    }
+
+    const bool is_font = kind == AssetKind::FONTS;
     zassert_true(assets->Register(
         AssetProvider{ .kind = kind,
-            .name = is_image ? "images" : (is_font ? "fonts" : "animations"),
+            .name = is_font ? "fonts" : "animations",
             .store = std::move(store),
-            .extensions = is_image ? std::span<const std::string_view>(IMAGE_EXTENSIONS)
-                                   : (is_font ? FONT_EXTENSIONS : ANIMATION_EXTENSIONS),
+            .extensions = is_font ? FONT_EXTENSIONS : ANIMATION_EXTENSIONS,
             .access = static_cast<uint8_t>(
                 ToMask(AssetAccess::READ) | ToMask(AssetAccess::WRITE) | ToMask(AssetAccess::DELETE)
             ),

@@ -589,11 +589,10 @@ void RunFormat(size_t index, const Target& target) {
     zassert_true(all_match, "image transform output of %s differs from the table %s", format.name, target.table);
 }
 
-// The needle of a dial as an image icon gets it from a raw .bin, which makes its descriptor up from the size, and from
-// the same pixels in a .lvimg, which the image cache loads: the draws are bit for bit the same, and the table's.
-void RunNeedleFromFiles(const Target& target) {
+// The cached .lvimg needle must reproduce the golden draws, including its alpha plane.
+void RunNeedleFromFile(const Target& target) {
     views_test::EnsureTestDisplay();
-    constexpr lv_color_format_t NATIVE_ALPHA = LV_COLOR_FORMAT_NATIVE_WITH_ALPHA;
+    constexpr lv_color_format_t NATIVE_ALPHA = views_test::ALPHA_IMAGE_FORMAT;
     const Format* format = nullptr;
     for(const Format& candidate : FORMATS) {
         if(candidate.cf == NATIVE_ALPHA)
@@ -602,14 +601,6 @@ void RunNeedleFromFiles(const Target& target) {
     zassert_not_null(format, "the build draws no format with alpha");
 
     const Source needle(NATIVE_ALPHA, NEEDLE_W, NEEDLE_H);
-    lv_image_dsc_t raw{};
-    raw.header.magic = LV_IMAGE_HEADER_MAGIC;
-    raw.header.cf = NATIVE_ALPHA;
-    raw.header.w = NEEDLE_W;
-    raw.header.h = NEEDLE_H;
-    raw.header.stride = 0;
-    raw.data_size = needle.Pixels().size();
-    raw.data = needle.Pixels().data();
 
     auto store = views_test::MakeAssetStore("image-golden");
     zassert_true(
@@ -651,12 +642,8 @@ void RunNeedleFromFiles(const Target& target) {
         if(groups[g].kind != Kind::Needle)
             continue;
 
-        const uint32_t from_bin = DrawGroup(*format, groups[g], raw, buf, background, canvas, NEEDLE_CANVAS_SIZE);
         const uint32_t from_file = DrawGroup(
             *format, groups[g], *file->GetDescriptor(), buf, background, canvas, NEEDLE_CANVAS_SIZE
-        );
-        zassert_equal(
-            from_file, from_bin, "%s, %s: the .lvimg draws other pixels than the .bin", target.table, groups[g].name
         );
         zassert_equal(from_file, row->crc[g], "%s, %s: not the table's", target.table, groups[g].name);
         ++needle_groups;
@@ -690,9 +677,9 @@ FORMAT_TEST(9, format_9)
 
 static_assert(FORMAT_COUNT <= 10, "add a FORMAT_TEST per format");
 
-ZTEST(image_transform_golden, test_the_needle_as_an_image_file_draws_as_the_raw_one) {
+ZTEST(image_transform_golden, test_the_cached_needle_matches_the_golden_draws) {
     for(const Target& target : TARGETS) {
-        RunNeedleFromFiles(target);
+        RunNeedleFromFile(target);
     }
 }
 

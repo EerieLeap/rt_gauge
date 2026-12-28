@@ -50,7 +50,7 @@ Examples:
     smp_can_client.py --channel can0 --target 1 assets kinds
     smp_can_client.py --channel can0 --target 1 assets ls logs
     smp_can_client.py --channel can0 --target 1 assets get logs log_data_0001.mf4 --resume --in-flight 2
-    smp_can_client.py --serial /dev/ttyACM0 assets put images logo.bin ./logo.bin
+    smp_can_client.py --serial /dev/ttyACM0 assets put images logo.lvimg ./logo.lvimg
     smp_can_client.py config-decode sensors sensors_config.cbor
     smp_can_client.py image info rt_gauge_esp32s3_touch_amoled_1_75_0.0.2.signed.bin
     smp_can_client.py --serial /dev/ttyACM0 image list

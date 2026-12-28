@@ -18,8 +18,7 @@ bottom left. An oval with equal width and height is a circle.
 | `FILL_MODE` | `WidgetFillMode` as integer | `Filled` (0) | Rectangle, triangles and oval | `Filled` (0) or `Outline` (1) |
 | `DIRECTION` | `WidgetDirection` as integer | `LeftToRight` (1) | Line | Orientation and endpoint order |
 
-These dimensions are independent of the owning widget's grid size and the
-`IMG_WIDTH` / `IMG_HEIGHT` properties used by raw `.bin` image icons. Shape properties are
+These dimensions are independent of the owning widget's grid size. Shape properties are
 declared by each icon and registered through `IconFactory` for the selected
 `ICON_TYPE`. `IconWidget` adds the shared position and active-state properties.
 Ovals do not expose corner radius or direction; lines do not expose fill mode

@@ -255,10 +255,9 @@ ZTEST(ui_patch, test_the_classifier_reads_the_icon_type_for_an_icon) {
     }
 
     zassert_equal(
-        ClassifyProperty(T::BasicIcon, P::FILE_PATH, Text("a.bin"), Text("b.bin"), IconType::Image),
+        ClassifyProperty(T::BasicIcon, P::FILE_PATH, Text("a.lvimg"), Text("b.lvimg"), IconType::Image),
         WidgetChange::RebuildWidget
     );
-    zassert_equal(ClassifyProperty(T::BasicIcon, P::IMG_WIDTH, 10, 20, IconType::Image), WidgetChange::RebuildWidget);
     zassert_equal(
         ClassifyProperty(T::BasicIcon, P::LABEL, Text("a"), Text("b"), IconType::Label), WidgetChange::RebuildWidget,
         "A label icon's label"
@@ -590,7 +589,7 @@ ZTEST(ui_patch, test_a_color_is_updated_in_place_and_a_file_rebuilds_the_widget)
     zassert_equal(plan.op_screen_ids[0], 1U);
 
     auto retyped = Copy(*recolored);
-    retyped->properties[WidgetPropertyType::FILE_PATH] = Text("x.bin");
+    retyped->properties[WidgetPropertyType::FILE_PATH] = Text("x.lvimg");
     const std::array rebuilds{ PatchOp{ .kind = PatchOpKind::PutWidget, .screen_id = 1, .widget = retyped } };
 
     plan = fixture.Plan(rebuilds);

@@ -374,9 +374,7 @@ ZTEST(widget_composition, test_a_legacy_dial_is_neither_saved_nor_loaded_under_w
     screen->screen_group_id = 0;
     screen->type = ScreenType::Gauge;
     auto dial = Widget(9, WidgetType::IndicatorDial);
-    dial->properties[WidgetPropertyType::FILE_PATH] = std::pmr::string("ui_img_arrow_al88.bin");
-    dial->properties[WidgetPropertyType::IMG_WIDTH] = 15;
-    dial->properties[WidgetPropertyType::IMG_HEIGHT] = 220;
+    dial->properties[WidgetPropertyType::FILE_PATH] = std::pmr::string("needle.lvimg");
     dial->properties[WidgetPropertyType::POSITION_Y] = -104;
     dial->properties[WidgetPropertyType::ANCHOR_POINT_X] = 7;
     dial->properties[WidgetPropertyType::ANCHOR_POINT_Y] = 7;

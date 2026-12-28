@@ -1620,7 +1620,7 @@ class FollowTest(ClientCase):
 
 class ImageFilesTest(ClientCase):
     KIND = {"kind": 0, "name": "images", "dir": "ui_assets/images", "access": 7, "max": 4194304,
-            "ext": [".bin", ".lvimg", ".svg"], "avail": True, "fmt": 0x14}
+            "ext": [".lvimg", ".svg"], "avail": True, "fmt": 0x14}
 
     def test_kinds_print_the_formats_and_compressions_by_name(self) -> None:
         line = client.format_kind(self.KIND | {"fmts": [0x12, 0x14], "cmps": [2]})
@@ -1638,7 +1638,7 @@ class ImageFilesTest(ClientCase):
     def test_kinds_command_prints_what_the_unit_answers(self) -> None:
         with mock.patch.object(self.smp, "read", return_value={"kinds": [self.KIND | {"fmts": [0x12], "cmps": [2]}]}):
             out, _ = run(client.command_assets_kinds, self.smp)
-        self.assertIn("ext .bin .lvimg .svg", out)
+        self.assertIn("ext .lvimg .svg", out)
         self.assertIn("fmts RGB565  cmps lz4", out)
 
     def test_listing_prints_the_size_and_format_of_an_image(self) -> None:
@@ -1649,7 +1649,7 @@ class ImageFilesTest(ClientCase):
         self.assertTrue(client.format_asset_entry(entry | {"img": {"w": 1, "h": 2, "cf": 0x42}}).endswith("1x2 0x42"))
 
     def test_listing_of_a_file_without_facts_has_none(self) -> None:
-        self.assertEqual(client.format_asset_entry({"name": "a.bin", "size": 9}), "         9  a.bin")
+        self.assertEqual(client.format_asset_entry({"name": "a.svg", "size": 9}), "         9  a.svg")
 
     def test_error_18_is_named(self) -> None:
         self.assertIn("bad content", client.ASSETS_ERRORS[18])
@@ -2170,9 +2170,9 @@ class ArgumentTest(unittest.TestCase):
         self.assertTrue(client.is_offline(args))
         self.assertFalse(client.is_offline(self.parse("--serial", "/dev/null", "image", "list")))
 
-    def test_kinds_print_the_pixel_format_of_a_raw_image_kind(self) -> None:
+    def test_kinds_print_the_native_display_format(self) -> None:
         entry = {"kind": 0, "name": "images", "dir": "ui_assets/images", "access": 7, "max": 4096,
-                 "ext": [".bin", ".svg"], "avail": True}
+                 "ext": [".lvimg", ".svg"], "avail": True}
         self.assertNotIn("fmt", client.format_kind(entry))
         self.assertIn("avail yes  fmt RGB565A8 (0x14)", client.format_kind(entry | {"fmt": 0x14}))
         self.assertIn("fmt AL88 (0x15)", client.format_kind(entry | {"fmt": 0x15, "free": 1, "used": 2}))

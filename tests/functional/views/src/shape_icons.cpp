@@ -228,7 +228,6 @@ ZTEST(shape_icons, test_factory_registers_all_shapes_and_widgets_report_their_pr
         zassert_equal(supports(WidgetPropertyType::CORNER_RAD_PX), type != IconType::Line && type != IconType::Oval);
         zassert_false(supports(WidgetPropertyType::LABEL));
         zassert_false(supports(WidgetPropertyType::FILE_PATH));
-        zassert_false(supports(WidgetPropertyType::IMG_WIDTH));
     }
 }
 

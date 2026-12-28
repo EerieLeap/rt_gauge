@@ -24,8 +24,8 @@ enum class WidgetPropertyType : std::uint16_t {
     START_ANGLE = 14,              // int
     END_ANGLE = 15,                // int
     FILE_PATH = 16,                // string
-    IMG_WIDTH = 17,                // int
-    IMG_HEIGHT = 18,               // int
+    RESERVED_17 = 17,              // retired image width
+    RESERVED_18 = 18,              // retired image height
     ANCHOR_POINT_X = 19,           // int
     ANCHOR_POINT_Y = 20,           // int
     DIRECTION = 21,                // int (enum)
@@ -64,8 +64,12 @@ enum class WidgetPropertyType : std::uint16_t {
     COUNT = 51           // Sentinel, not a property
 };
 
+constexpr bool IsRetiredWidgetPropertyType(WidgetPropertyType type) {
+    return type == WidgetPropertyType::RESERVED_17 || type == WidgetPropertyType::RESERVED_18;
+}
+
 constexpr bool IsValidWidgetPropertyType(WidgetPropertyType type) {
-    return type > WidgetPropertyType::NONE && type < WidgetPropertyType::COUNT;
+    return type > WidgetPropertyType::NONE && type < WidgetPropertyType::COUNT && !IsRetiredWidgetPropertyType(type);
 }
 
 } // namespace eerie_leap::domain::ui_domain::models

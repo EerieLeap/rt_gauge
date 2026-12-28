@@ -17,6 +17,12 @@ using eerie_leap::utilities::string::EqualsIgnoreAsciiCase;
 
 namespace {
 
+bool HasExtension(std::string_view name, std::string_view extension) {
+    return name.size() >= extension.size()
+        && !name.contains('\0')
+        && EqualsIgnoreAsciiCase(name.substr(name.size() - extension.size()), extension);
+}
+
 /// The bytes LVGL's image header takes at the start of a file; a compressed file's data header follows it.
 constexpr size_t IMAGE_HEADER_SIZE = 12;
 /// A message is a sentence with a few numbers; the longest one, the list of formats, stays well under this.
@@ -283,8 +289,11 @@ ParseImageFileHead(std::span<const uint8_t> head, size_t file_length, const Imag
 }
 
 bool IsImageFileName(std::string_view name) {
-    return name.size() >= IMAGE_FILE_EXTENSION.size()
-        && EqualsIgnoreAsciiCase(name.substr(name.size() - IMAGE_FILE_EXTENSION.size()), IMAGE_FILE_EXTENSION);
+    return HasExtension(name, IMAGE_FILE_EXTENSION);
+}
+
+bool IsSvgFileName(std::string_view name) {
+    return HasExtension(name, SVG_FILE_EXTENSION);
 }
 
 AssetImageInfo ToAssetImageInfo(const ImageFileHead& head) {

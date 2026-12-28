@@ -21,6 +21,7 @@
 
 #include "subsys/assets/asset_kind.h"
 #include "subsys/assets/assets_manager.h"
+#include "subsys/assets/smp/assets_mgmt_group.h"
 #include "subsys/device_tree/dt_display.h"
 #include "subsys/device_tree/dt_fs.h"
 #include "subsys/event_bus/event_bus.h"
@@ -1265,6 +1266,78 @@ bool WaitUntilAnImageFileIsShown() {
 }
 
 } // namespace
+
+ZTEST(smp_ui, test_images_group_hides_and_refuses_legacy_files_without_changing_them) {
+    using eerie_leap::subsys::assets::smp::AssetsMgmtGroup;
+    using AssetCommand = AssetsMgmtGroup::Command;
+    constexpr auto GROUP = SmpGroupId::ASSETS;
+    constexpr auto IMAGES = std::to_underlying(AssetKind::IMAGES);
+    const auto group = std::make_unique<AssetsMgmtGroup>(fixture.assets, fixture.config_work_queue);
+    zassert_true(group->Initialize());
+    group->Register();
+
+    const auto kinds = fixture.client->Read(GROUP, std::to_underlying(AssetCommand::KINDS));
+    zassert_true(kinds.IsOk() && !kinds.entries.empty());
+    zassert_equal(kinds.entries.front().at("kind"), IMAGES);
+    zassert_true(
+        std::ranges::equal(
+            kinds.entry_lists.front().at("ext"), std::initializer_list<std::string_view>{ ".lvimg", ".svg" }
+        )
+    );
+    zassert_equal(kinds.entries.front().at("fmt"), LV_COLOR_FORMAT_NATIVE_WITH_ALPHA);
+    zassert_true(
+        std::ranges::equal(
+            kinds.entry_uint_lists.front().at("fmts"),
+            std::initializer_list<uint32_t>{ LV_COLOR_FORMAT_L8, LV_COLOR_FORMAT_AL88 }
+        )
+    );
+
+    const auto store = fixture.assets->Find(AssetKind::IMAGES)->store;
+    const Bytes legacy{ 1, 2, 3, 4 };
+    zassert_true(store->Save("old.bin", legacy));
+    const auto file = ImageFile();
+    const auto upload = [&](std::string_view name) {
+        CborMap body;
+        body.Put("kind", IMAGES)
+            .PutText("name", name)
+            .Put("off", 0)
+            .Put("len", file.size())
+            .Put("crc", Crc(file))
+            .Put("data", file);
+        return fixture.client->Write(GROUP, std::to_underlying(AssetCommand::WRITE), body.Build());
+    };
+    zassert_true(upload("new.lvimg").IsOk());
+    const auto list = fixture.client->Read(
+        GROUP, std::to_underlying(AssetCommand::LIST), CborMap().Put("kind", IMAGES).Build()
+    );
+    zassert_true(list.IsOk());
+    zassert_equal(list.entries.size(), 1U);
+    zassert_true(list.entry_texts.front().at("name") == "new.lvimg");
+    const auto& info = list.entry_maps.front().at("img");
+    zassert_equal(info.at("w"), IMAGE_FILE_WIDTH);
+    zassert_equal(info.at("h"), IMAGE_FILE_HEIGHT);
+    zassert_equal(info.at("cf"), LV_COLOR_FORMAT_L8);
+
+    const auto bad_name = [](const Response& response) {
+        zassert_equal(response.error_group.value_or(0), static_cast<uint32_t>(SmpGroupId::ASSETS));
+        zassert_equal(response.error.value_or(0), std::to_underlying(AssetsMgmtGroup::Error::BAD_NAME));
+    };
+    bad_name(upload("old.bin"));
+    bad_name(upload("new.BIN"));
+    const auto name = CborMap().Put("kind", IMAGES).PutText("name", "old.bin").Build();
+    bad_name(fixture.client->Read(GROUP, std::to_underlying(AssetCommand::STAT), name));
+    bad_name(fixture.client->Read(
+        GROUP, std::to_underlying(AssetCommand::READ),
+        CborMap().Put("kind", IMAGES).PutText("name", "old.bin").Put("off", 0).Build()
+    ));
+    bad_name(fixture.client->Write(
+        GROUP, std::to_underlying(AssetCommand::RENAME),
+        CborMap().Put("kind", IMAGES).PutText("name", "old.bin").PutText("to", "other.bin").Build()
+    ));
+    bad_name(fixture.client->Write(GROUP, std::to_underlying(AssetCommand::DELETE), name));
+    zassert_true(std::ranges::equal(store->Load("old.bin"), legacy));
+    zassert_true(store->Delete("new.lvimg"));
+}
 
 ZTEST(smp_ui, test_a_staged_configuration_that_names_an_image_file_builds_it) {
     constexpr const char* NAME = "staged_picture.lvimg";

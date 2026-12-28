@@ -23,7 +23,7 @@ constexpr std::array ALL_TYPES = { WidgetPropertyType::NONE, WidgetPropertyType:
     WidgetPropertyType::VALUE_PRECISION, WidgetPropertyType::EDGE_OFFSET, WidgetPropertyType::POSITION_X,
     WidgetPropertyType::POSITION_Y, WidgetPropertyType::POSITION_ANGLE, WidgetPropertyType::ICON_TYPE,
     WidgetPropertyType::START_ANGLE, WidgetPropertyType::END_ANGLE, WidgetPropertyType::FILE_PATH,
-    WidgetPropertyType::IMG_WIDTH, WidgetPropertyType::IMG_HEIGHT, WidgetPropertyType::ANCHOR_POINT_X,
+    WidgetPropertyType::RESERVED_17, WidgetPropertyType::RESERVED_18, WidgetPropertyType::ANCHOR_POINT_X,
     WidgetPropertyType::ANCHOR_POINT_Y, WidgetPropertyType::DIRECTION, WidgetPropertyType::SETTING_ID,
     WidgetPropertyType::STEP, WidgetPropertyType::UNIT, WidgetPropertyType::TARGET_SCREEN_GROUP,
     WidgetPropertyType::IS_VISIBLE, WidgetPropertyType::VALUE, WidgetPropertyType::NAVIGATION_INTENT,
@@ -71,9 +71,11 @@ ZTEST(widget_property, test_property_ids_preserve_persisted_values) {
         zassert_equal(static_cast<uint16_t>(ALL_TYPES[index]), index);
 }
 
-ZTEST(widget_property, test_every_property_type_is_valid) {
-    for(auto type : ALL_TYPES)
-        zassert_equal(IsValidWidgetPropertyType(type), type != WidgetPropertyType::NONE);
+ZTEST(widget_property, test_only_current_property_ids_are_valid) {
+    for(auto type : ALL_TYPES) {
+        const auto id = static_cast<uint16_t>(type);
+        zassert_equal(IsValidWidgetPropertyType(type), id != 0 && id != 17 && id != 18);
+    }
 }
 
 ZTEST(widget_property, test_animation_ids_defaults_and_duration_contract) {

@@ -143,8 +143,6 @@ void IconWidget::OnPropertyChanged(WidgetPropertyType type, const ConfigValue& v
 
         case WidgetPropertyType::WIDTH_PX:
         case WidgetPropertyType::HEIGHT_PX:
-        case WidgetPropertyType::IMG_WIDTH:
-        case WidgetPropertyType::IMG_HEIGHT:
         case WidgetPropertyType::STROKE_PX:
         case WidgetPropertyType::CORNER_RAD_PX:
         case WidgetPropertyType::FILL_MODE:

@@ -396,7 +396,7 @@ public:
 ZTEST_SUITE(ui_controller, NULL, Setup, Reset, Reset, Teardown);
 
 // SVG icons draw their documents within limits. LVGL's decoder would parse any image that begins like an SVG
-// document, an icon's pixels or a raw image included, on every redraw and without them.
+// document, including an icon's pixels, on every redraw and without them.
 ZTEST(ui_controller, test_lvgl_decodes_no_svg_images) {
     ScopedLvglLock lvgl_guard;
     for(auto* decoder = lv_image_decoder_get_next(nullptr); decoder != nullptr;
@@ -407,7 +407,7 @@ ZTEST(ui_controller, test_lvgl_decodes_no_svg_images) {
 // What a client sees of the gauge's UI assets (the SMP assets group) is these kinds.
 ZTEST(ui_controller, test_the_controller_registers_the_image_animation_and_font_kinds) {
     CheckProvider(
-        Assets(), AssetKind::IMAGES, "images", "ui_assets/images", { ".bin", ".svg", ".lvimg" },
+        Assets(), AssetKind::IMAGES, "images", "ui_assets/images", { ".lvimg", ".svg" },
         CONFIG_EERIE_LEAP_UI_IMAGE_MAX_SIZE
     );
     CheckProvider(
@@ -418,7 +418,7 @@ ZTEST(ui_controller, test_the_controller_registers_the_image_animation_and_font_
         Assets(), AssetKind::FONTS, "fonts", "ui_assets/fonts", { ".ttf" }, CONFIG_EERIE_LEAP_UI_FONT_MAX_SIZE
     );
 
-    // Only the images are raw pixels, in the firmware's colour format (AL88 or RGB565A8).
+    // Only the images kind advertises the display's native format with alpha.
     zassert_equal(
         Assets().Find(AssetKind::IMAGES)->pixel_format, static_cast<uint32_t>(LV_COLOR_FORMAT_NATIVE_WITH_ALPHA)
     );
@@ -532,12 +532,10 @@ std::span<const uint8_t> HeadOf(std::span<const uint8_t> file) {
 
 } // namespace
 
-ZTEST(ui_controller, test_the_images_kind_lists_bin_svg_and_lvimg_files_and_the_formats_the_build_draws) {
+ZTEST(ui_controller, test_the_images_kind_lists_only_lvimg_and_svg_and_the_formats_the_build_draws) {
     const auto images = Images();
 
-    zassert_true(
-        std::ranges::equal(images->extensions, std::initializer_list<std::string_view>{ ".bin", ".svg", ".lvimg" })
-    );
+    zassert_true(std::ranges::equal(images->extensions, std::initializer_list<std::string_view>{ ".lvimg", ".svg" }));
 
     // The formats of this suite's colour depth, as LVGL numbers them.
 #if LV_COLOR_DEPTH == 16
@@ -617,7 +615,7 @@ ZTEST(ui_controller, test_a_compressed_image_file_is_judged_by_what_the_build_de
 #endif
 }
 
-ZTEST(ui_controller, test_a_broken_missing_or_raw_file_gives_no_facts) {
+ZTEST(ui_controller, test_a_broken_missing_or_non_lvimg_file_gives_no_facts) {
     const auto& file = DrawnImage();
 
     // One byte short.
@@ -643,9 +641,7 @@ ZTEST(ui_controller, test_a_broken_missing_or_raw_file_gives_no_facts) {
     // Missing.
     zassert_false(Images()->image.get_info("nothing_here.lvimg").has_value());
 
-    // A raw file and a document are not such images, whatever their first bytes are.
-    StoreImage("raw.bin", file);
-    zassert_false(Images()->image.get_info("raw.bin").has_value());
+    // A document has no image header metadata, whatever its first bytes are.
     StoreImage("icon.svg", file);
     zassert_false(Images()->image.get_info("icon.svg").has_value());
 }
@@ -685,11 +681,10 @@ ZTEST(ui_controller, test_an_upload_of_an_image_file_is_judged_by_its_head) {
     zassert_true(check("X.LVIMG", not_an_image.size(), not_an_image).has_value());
 }
 
-ZTEST(ui_controller, test_raw_and_svg_uploads_are_not_checked) {
+ZTEST(ui_controller, test_svg_uploads_are_not_checked_as_image_files) {
     const std::array<uint8_t, 4> anything{ 0x00, 0x01, 0x02, 0x03 };
     const auto& check = Images()->check_content;
 
-    zassert_false(check("raw.bin", anything.size(), anything).has_value());
     zassert_false(check("icon.svg", anything.size(), anything).has_value());
 }
 
@@ -1054,7 +1049,7 @@ ZTEST(ui_controller_assets, test_destroying_the_controller_unregisters_its_asset
     zassert_equal(controller->Initialize(), 0, "Expected the UI controller to initialize.");
 
     CheckProvider(
-        *assets_manager, AssetKind::IMAGES, "images", "ui_assets/images", { ".bin", ".svg", ".lvimg" },
+        *assets_manager, AssetKind::IMAGES, "images", "ui_assets/images", { ".lvimg", ".svg" },
         CONFIG_EERIE_LEAP_UI_IMAGE_MAX_SIZE
     );
     CheckProvider(

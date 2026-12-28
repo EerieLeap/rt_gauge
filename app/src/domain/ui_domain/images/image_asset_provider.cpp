@@ -28,7 +28,7 @@ using eerie_leap::subsys::assets::ToMask;
 namespace {
 
 /// What a client may upload as an image. A provider keeps only a span of its extensions.
-constexpr std::array<std::string_view, 3> EXTENSIONS{ ".bin", ".svg", IMAGE_FILE_EXTENSION };
+constexpr std::array EXTENSIONS{ IMAGE_FILE_EXTENSION, SVG_FILE_EXTENSION };
 
 /// The most formats or compression methods a build lists; the lists are copied to numbers once.
 constexpr size_t MAX_LISTED = 8;
@@ -111,7 +111,7 @@ AssetProvider MakeImageAssetProvider(std::shared_ptr<AssetStore> store) {
         .extensions = EXTENSIONS,
         .access = ACCESS,
         .max_size = CONFIG_EERIE_LEAP_UI_IMAGE_MAX_SIZE,
-        // The raw .bin files carry no header: their pixels are in the firmware's colour format.
+        // KINDS fmt identifies the display's native colour capability, not a file's format.
         .pixel_format = static_cast<uint32_t>(LV_COLOR_FORMAT_NATIVE_WITH_ALPHA) };
 
     provider.image.formats = BuildFormats().Span();

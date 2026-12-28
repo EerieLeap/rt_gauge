@@ -14,6 +14,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/mem_stats.h>
 
+#include "domain/ui_domain/images/image_file.h"
 #include "domain/ui_domain/lvgl_lock.h"
 #include "domain/ui_domain/models/widget_property.h"
 #include "subsys/assets/asset_kind.h"
@@ -37,6 +38,7 @@ using namespace eerie_leap::utilities::type;
 using namespace eerie_leap::domain::ui_domain::models;
 
 using eerie_leap::domain::ui_domain::ScopedLvglLock;
+using eerie_leap::domain::ui_domain::images::IsSvgFileName;
 // Inside eerie_leap::views a bare `assets::` is eerie_leap::views::assets, hence the declaration.
 using eerie_leap::subsys::assets::AssetKind;
 
@@ -213,6 +215,11 @@ int SvgIcon::DoRender() {
 bool SvgIcon::Rasterize() {
     if(file_path_.empty() || width_px_ < 0 || height_px_ < 0 || context_.assets_manager == nullptr)
         return false;
+
+    if(!IsSvgFileName(file_path_)) {
+        LOG_ERR("SVG icon file '%s' must be a .svg.", file_path_.c_str());
+        return false;
+    }
 
     const auto provider = context_.assets_manager->Find(AssetKind::IMAGES);
     if(provider == nullptr || provider->store == nullptr)

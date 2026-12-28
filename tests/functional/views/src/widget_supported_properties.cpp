@@ -90,11 +90,14 @@ ZTEST(widget_supported_properties, test_a_dial_and_its_needle_report_separate_pr
     zassert_false(Supports(needle_supported, WidgetPropertyType::CHILD_WIDGET_IDS));
     zassert_false(Supports(needle_supported, WidgetPropertyType::START_ANGLE));
 
-    for(auto type : { WidgetPropertyType::FILE_PATH, WidgetPropertyType::IMG_WIDTH, WidgetPropertyType::IMG_HEIGHT,
-            WidgetPropertyType::POSITION_X, WidgetPropertyType::POSITION_Y }) {
+    for(auto type : { WidgetPropertyType::FILE_PATH, WidgetPropertyType::POSITION_X, WidgetPropertyType::POSITION_Y }) {
         zassert_false(Supports(supported, type));
         zassert_true(Supports(needle_supported, type));
     }
+    for(auto type : { WidgetPropertyType::RESERVED_17, WidgetPropertyType::RESERVED_18, WidgetPropertyType::WIDTH_PX,
+            WidgetPropertyType::HEIGHT_PX })
+        zassert_false(Supports(needle_supported, type));
+
     for(auto type : { WidgetPropertyType::ANCHOR_POINT_X, WidgetPropertyType::ANCHOR_POINT_Y }) {
         zassert_equal(std::count(supported.begin(), supported.end(), type), 1);
         zassert_equal(std::count(needle_supported.begin(), needle_supported.end(), type), 1);

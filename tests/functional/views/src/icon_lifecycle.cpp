@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <array>
 #include <memory>
-#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -180,30 +179,6 @@ void Tick(uint32_t elapsed) {
     lv_anim_refr_now();
 }
 
-// The bytes of a width x height image in the native format with alpha. RGB565A8 reports the RGB plane's
-// two bytes per pixel; the separate alpha plane adds one more.
-size_t ImageBytes(int width, int height) {
-    const int bytes_per_pixel = lv_color_format_get_size(LV_COLOR_FORMAT_NATIVE_WITH_ALPHA)
-        + (LV_COLOR_FORMAT_NATIVE_WITH_ALPHA == LV_COLOR_FORMAT_RGB565A8 ? 1 : 0);
-    return static_cast<size_t>(width) * height * bytes_per_pixel;
-}
-
-// Serves "needle.bin" as the only image: a file of file_size bytes, exactly the image by default.
-WidgetContext ImageContext(
-    WidgetConfiguration& configuration,
-    int width = 4,
-    int height = 4,
-    std::optional<size_t> file_size = std::nullopt
-) {
-    auto store = views_test::MakeAssetStore("icon-lifecycle");
-    std::vector<uint8_t> pixels(file_size.value_or(ImageBytes(width, height)), 255);
-    zassert_true(store->Save("needle.bin", pixels));
-    configuration.properties[WidgetPropertyType::FILE_PATH] = std::pmr::string("needle.bin");
-    configuration.properties[WidgetPropertyType::IMG_WIDTH] = width;
-    configuration.properties[WidgetPropertyType::IMG_HEIGHT] = height;
-    return WidgetContext{ .assets_manager = views_test::MakeAssetsManager(AssetKind::IMAGES, std::move(store)) };
-}
-
 WidgetContext LottieContext(WidgetConfiguration& configuration) {
     auto store = views_test::MakeAssetStore("icon-lifecycle");
     zassert_true(store->Save("spinner.json", views_test::TextBytes(views_test::LOTTIE_SPINNER_JSON)));
@@ -244,6 +219,10 @@ struct FileBench {
         context = WidgetContext{ .assets_manager = std::move(assets), .image_cache = cache };
     }
 };
+
+WidgetContext ImageContext(WidgetConfiguration& configuration, uint32_t width = 4, uint32_t height = 4) {
+    return FileBench(configuration, "needle.lvimg", views_test::ImageFileBytes(ALPHA_FORMAT, width, height)).context;
+}
 
 // The descriptor an image icon shows.
 const lv_image_dsc_t* ShownImage(const IconWidget& widget) {
@@ -385,14 +364,12 @@ ZTEST(icon_lifecycle, test_rotation_replays_suspended_updates_and_blinking) {
 ZTEST(icon_lifecycle, test_rotation_resize_preserves_angle_and_resolves_new_bounds) {
     ScopedLvglLock lock;
     for(auto type : NATIVE_ROTATION_ICONS) {
-        // An SVG icon takes a new size at its next render: drawing it is a screen render's work, not a bus worker's.
-        if(type == IconType::Svg)
+        // Only shapes resize in place. Images take their size from the file, SVGs resize on the next render.
+        if(type == IconType::Svg || type == IconType::Image)
             continue;
         auto configuration = RotationConfiguration(type);
         auto context = RotationContext(type, *configuration);
-        const auto width = type == IconType::Image ? WidgetPropertyType::IMG_WIDTH : WidgetPropertyType::WIDTH_PX;
-        const auto height = type == IconType::Image ? WidgetPropertyType::IMG_HEIGHT : WidgetPropertyType::HEIGHT_PX;
-        for(auto target : { width, height }) {
+        for(auto target : { WidgetPropertyType::WIDTH_PX, WidgetPropertyType::HEIGHT_PX }) {
             auto binding = configuration->bindings.front();
             binding.target = target;
             binding.event.selector_value = static_cast<int>(target);
@@ -404,11 +381,11 @@ ZTEST(icon_lifecycle, test_rotation_resize_preserves_angle_and_resolves_new_boun
         zassert_equal(widget.Render(), 0);
         widget.OnActivated();
         zassert_true(rotation->SetRotation(1350));
-        Publish(width, 10);
-        Publish(height, 30);
+        Publish(WidgetPropertyType::WIDTH_PX, 10);
+        Publish(WidgetPropertyType::HEIGHT_PX, 30);
         CheckRotation(widget, 1350, 5, 15);
         Publish(WidgetPropertyType::ANCHOR_POINT_Y, 7);
-        Publish(height, 40);
+        Publish(WidgetPropertyType::HEIGHT_PX, 40);
         CheckRotation(widget, 1350, 5, 33);
     }
 }
@@ -425,7 +402,7 @@ ZTEST(icon_lifecycle, test_rotation_survives_failed_image_render) {
     widget.OnActivated();
     zassert_not_equal(widget.Render(), 0);
     zassert_true(rotation->SetRotation(450));
-    configuration->properties[WidgetPropertyType::FILE_PATH] = std::pmr::string("needle.bin");
+    configuration->properties[WidgetPropertyType::FILE_PATH] = std::pmr::string("needle.lvimg");
     widget.Configure(configuration);
     zassert_equal(widget.Render(), 0);
     CheckRotation(widget, 450, 10, 30);
@@ -436,10 +413,9 @@ ZTEST(icon_lifecycle, test_rotation_survives_failed_image_render) {
 ZTEST(icon_lifecycle, test_a_failed_image_rebuild_leaves_the_widget_empty_and_a_later_rebuild_renders) {
     ScopedLvglLock lock;
     auto configuration = RotationConfiguration(IconType::Image);
-    auto context = ImageContext(*configuration, 20, 60);
-    auto store = views_test::MakeAssetStore("icon-lifecycle");
-    const std::vector<uint8_t> valid(ImageBytes(20, 60), 255);
-    TestIcon widget(1, MakeRoot(), context);
+    const auto valid = views_test::ImageFileBytes(ALPHA_FORMAT, 20, 60);
+    const FileBench bench(*configuration, "needle.lvimg", valid);
+    TestIcon widget(1, MakeRoot(), bench.context);
     widget.Configure(configuration);
     zassert_equal(widget.Render(), 0);
     auto* content = views_test::WidgetContent(widget);
@@ -447,15 +423,15 @@ ZTEST(icon_lifecycle, test_a_failed_image_rebuild_leaves_the_widget_empty_and_a_
 
     for(const bool is_deleted : { true, false }) {
         if(is_deleted)
-            zassert_true(store->Delete("needle.bin"));
+            zassert_true(bench.store->Delete("needle.lvimg"));
         else
-            zassert_true(store->Save("needle.bin", std::vector<uint8_t>(valid.size() - 1, 255)));
+            zassert_true(bench.store->Save("needle.lvimg", std::span(valid).first(valid.size() - 1)));
 
         zassert_not_equal(widget.Render(), 0, "%s file rendered", is_deleted ? "a deleted" : "a short");
         zassert_is_null(widget.GetIconContainer().get());
         zassert_equal(CountImages(content), 0, "%s file left an image behind", is_deleted ? "a deleted" : "a short");
 
-        zassert_true(store->Save("needle.bin", valid));
+        zassert_true(bench.store->Save("needle.lvimg", valid));
         zassert_equal(widget.Render(), 0);
         zassert_equal(CountImages(content), 1);
         const auto* source = static_cast<const lv_image_dsc_t*>(lv_image_get_src(Inner(widget)));
@@ -464,51 +440,25 @@ ZTEST(icon_lifecycle, test_a_failed_image_rebuild_leaves_the_widget_empty_and_a_
     }
 }
 
-// A client can upload any file under an image's name, and LVGL reads width x height pixels from it.
-ZTEST(icon_lifecycle, test_an_image_file_smaller_than_its_pixels_renders_nothing) {
-    ScopedLvglLock lock;
-    const size_t required = ImageBytes(20, 60);
-
-    for(const size_t file_size : { required - 1, required / 2, size_t{ 1 } }) {
-        auto configuration = RotationConfiguration(IconType::Image);
-        TestIcon widget(1, MakeRoot(), ImageContext(*configuration, 20, 60, file_size));
-        widget.Configure(configuration);
-        zassert_not_equal(widget.Render(), 0, "%zu of %zu bytes rendered", file_size, required);
-        zassert_is_null(widget.GetIconContainer().get());
-    }
-
-    // Exactly the image is enough, and a longer file is read as far as the image goes.
-    for(const size_t file_size : { required, required + 1 }) {
-        auto configuration = RotationConfiguration(IconType::Image);
-        TestIcon widget(1, MakeRoot(), ImageContext(*configuration, 20, 60, file_size));
-        widget.Configure(configuration);
-        zassert_equal(widget.Render(), 0, "%zu of %zu bytes did not render", file_size, required);
-        zassert_not_null(widget.GetIconContainer().get());
-    }
-}
-
 // Images are looked up under the images kind: a store served as another kind, a registry with no
 // providers and a context with no registry all leave the icon blank.
 ZTEST(icon_lifecycle, test_an_image_is_served_by_the_images_kind_only) {
     ScopedLvglLock lock;
     auto configuration = RotationConfiguration(IconType::Image);
-    auto context = ImageContext(*configuration, 20, 60);
+    const FileBench bench(*configuration, "needle.lvimg", views_test::ImageFileBytes(ALPHA_FORMAT, 20, 60));
 
     {
-        TestIcon widget(1, MakeRoot(), context);
+        TestIcon widget(1, MakeRoot(), bench.context);
         widget.Configure(configuration);
         zassert_equal(widget.Render(), 0);
     }
 
-    // The same store, which holds needle.bin, under the other kind.
-    auto store = views_test::MakeAssetStore("icon-lifecycle");
-    zassert_true(store->Exists("needle.bin"));
     const std::array<std::shared_ptr<AssetsManager>, 3> unfit{
-        views_test::MakeAssetsManager(AssetKind::ANIMATIONS, store), std::make_shared<AssetsManager>(), nullptr
+        views_test::MakeAssetsManager(AssetKind::ANIMATIONS, bench.store), std::make_shared<AssetsManager>(), nullptr
     };
 
     for(const auto& assets : unfit) {
-        context.assets_manager = assets;
+        const WidgetContext context{ .assets_manager = assets, .image_cache = std::make_shared<ImageCache>(assets) };
         TestIcon widget(1, MakeRoot(), context);
         widget.Configure(configuration);
         zassert_not_equal(widget.Render(), 0);
@@ -516,25 +466,17 @@ ZTEST(icon_lifecycle, test_an_image_is_served_by_the_images_kind_only) {
     }
 }
 
-// An image file carries its size and its format, so the icon asks the properties of a raw file nothing.
-ZTEST(icon_lifecycle, test_an_image_file_draws_at_its_own_size_whatever_the_size_properties_say) {
+ZTEST(icon_lifecycle, test_an_image_file_draws_at_its_own_size_and_format) {
     ScopedLvglLock lock;
 
     for(const auto format : { OPAQUE_FORMAT, ALPHA_FORMAT }) {
-        for(const bool has_size : { false, true }) {
-            auto configuration = RotationConfiguration(IconType::Image);
-            const FileBench bench(*configuration, "own.lvimg", views_test::ImageFileBytes(format, 8, 6));
-            if(has_size) {
-                configuration->properties[WidgetPropertyType::IMG_WIDTH] = 20;
-                configuration->properties[WidgetPropertyType::IMG_HEIGHT] = 60;
-            }
-
-            TestIcon widget(1, MakeRoot(), bench.context);
-            widget.Configure(configuration);
-            zassert_equal(widget.Render(), 0, "format 0x%02X, sizes %d", static_cast<unsigned>(format), has_size);
-            CheckDrawnSize(widget, 8, 6);
-            zassert_equal(ShownImage(widget)->header.cf, format);
-        }
+        auto configuration = RotationConfiguration(IconType::Image);
+        const FileBench bench(*configuration, "own.lvimg", views_test::ImageFileBytes(format, 8, 6));
+        TestIcon widget(1, MakeRoot(), bench.context);
+        widget.Configure(configuration);
+        zassert_equal(widget.Render(), 0, "format 0x%02X", static_cast<unsigned>(format));
+        CheckDrawnSize(widget, 8, 6);
+        zassert_equal(ShownImage(widget)->header.cf, format);
     }
 }
 
@@ -626,30 +568,6 @@ ZTEST(icon_lifecycle, test_the_extension_of_an_image_file_may_be_in_any_case) {
     widget.Configure(configuration);
 
     zassert_equal(widget.Render(), 0);
-    CheckDrawnSize(widget, 8, 6);
-}
-
-// A size bound to the properties of a raw file is no size of an image file, live or not.
-ZTEST(icon_lifecycle, test_a_live_size_does_not_resize_an_image_file) {
-    ScopedLvglLock lock;
-    auto configuration = RotationConfiguration(IconType::Image);
-    const FileBench bench(*configuration, "own.lvimg", views_test::ImageFileBytes(ALPHA_FORMAT, 8, 6));
-    for(auto target : { WidgetPropertyType::IMG_WIDTH, WidgetPropertyType::IMG_HEIGHT }) {
-        auto binding = configuration->bindings.front();
-        binding.target = target;
-        binding.event.selector_value = static_cast<int>(target);
-        configuration->bindings.push_back(binding);
-    }
-    TestIcon widget(1, MakeRoot(), bench.context);
-    widget.Configure(configuration);
-    zassert_equal(widget.Render(), 0);
-    widget.OnActivated();
-    const auto* source = ShownImage(widget);
-
-    Publish(WidgetPropertyType::IMG_WIDTH, 4);
-    Publish(WidgetPropertyType::IMG_HEIGHT, 3);
-
-    zassert_equal(ShownImage(widget), source);
     CheckDrawnSize(widget, 8, 6);
 }
 
@@ -754,13 +672,10 @@ ZTEST(icon_lifecycle, test_an_image_file_with_no_cache_to_load_it_draws_nothing)
     zassert_is_null(widget.GetIconContainer().get());
 }
 
-// An SVG document named on an image icon used to be read as pixels. It draws nothing now, whatever sizes are set.
 ZTEST(icon_lifecycle, test_an_svg_on_an_image_icon_draws_nothing) {
     ScopedLvglLock lock;
     auto configuration = RotationConfiguration(IconType::Image);
     auto context = SvgContext(*configuration);
-    configuration->properties[WidgetPropertyType::IMG_WIDTH] = 8;
-    configuration->properties[WidgetPropertyType::IMG_HEIGHT] = 8;
     context.image_cache = std::make_shared<ImageCache>(context.assets_manager);
 
     for(const int build : { 1, 2 }) {
@@ -772,19 +687,18 @@ ZTEST(icon_lifecycle, test_an_svg_on_an_image_icon_draws_nothing) {
     }
 }
 
-// A raw file is the older form and keeps a copy of its own: the cache loads nothing for it.
-ZTEST(icon_lifecycle, test_a_raw_file_beside_an_image_cache_is_not_cached) {
+ZTEST(icon_lifecycle, test_a_bin_reference_is_rejected_even_with_a_valid_header) {
     ScopedLvglLock lock;
-    auto configuration = RotationConfiguration(IconType::Image);
-    auto context = ImageContext(*configuration, 20, 60);
-    context.image_cache = std::make_shared<ImageCache>(context.assets_manager);
-
-    TestIcon widget(1, MakeRoot(), context);
-    widget.Configure(configuration);
-
-    zassert_equal(widget.Render(), 0);
-    CheckDrawnSize(widget, 20, 60);
-    zassert_equal(context.image_cache->GetLoadedBytes(), 0U);
+    for(const char* name : { "needle.bin", "needle.BIN" }) {
+        auto configuration = RotationConfiguration(IconType::Image);
+        const FileBench bench(*configuration, name, views_test::ImageFileBytes(ALPHA_FORMAT, 20, 60));
+        TestIcon widget(1, MakeRoot(), bench.context);
+        widget.Configure(configuration);
+        zassert_not_equal(widget.Render(), 0);
+        zassert_is_null(widget.GetIconContainer().get());
+        zassert_is_null(bench.cache->Acquire(name).get());
+        zassert_equal(bench.cache->GetLoadedBytes(), 0U);
+    }
 }
 
 ZTEST(icon_lifecycle, test_rotation_rejects_conflicting_animation) {
@@ -1102,94 +1016,22 @@ ZTEST(icon_lifecycle, test_shape_anchor_tracks_live_geometry_and_placement) {
     zassert_equal(lv_obj_get_style_transform_rotation(shape, LV_PART_MAIN), 900);
 }
 
-ZTEST(icon_lifecycle, test_image_anchor_tracks_live_dimensions_without_reloading_or_resetting_angle) {
+ZTEST(icon_lifecycle, test_image_anchor_tracks_replacement_file_dimensions_without_resetting_angle) {
     ScopedLvglLock lock;
     auto configuration = RotationConfiguration(IconType::Image);
-    auto context = ImageContext(*configuration, 20, 200);
-    for(auto target : { WidgetPropertyType::IMG_WIDTH, WidgetPropertyType::IMG_HEIGHT }) {
-        auto binding = configuration->bindings.front();
-        binding.target = target;
-        binding.event.selector_value = static_cast<int>(target);
-        configuration->bindings.push_back(binding);
-    }
-    TestIcon widget(1, MakeRoot(), context);
+    const FileBench bench(*configuration, "needle.lvimg", views_test::ImageFileBytes(ALPHA_FORMAT, 20, 200));
+    TestIcon widget(1, MakeRoot(), bench.context);
     widget.Configure(configuration);
     zassert_equal(widget.Render(), 0);
     widget.OnActivated();
-    auto* image = Inner(widget);
-    const auto* source = static_cast<const lv_image_dsc_t*>(lv_image_get_src(image));
-    const auto* pixels = source->data;
     zassert_true(widget.SetRotation(900));
-    Publish(WidgetPropertyType::IMG_HEIGHT, 100);
-    Publish(WidgetPropertyType::IMG_WIDTH, 40);
-    lv_point_t pivot;
-    lv_image_get_pivot(image, &pivot);
-    zassert_equal(pivot.x, 20);
-    zassert_equal(pivot.y, 50);
-    zassert_equal(lv_obj_get_width(image), 40);
-    zassert_equal(lv_obj_get_height(image), 100);
-    Publish(WidgetPropertyType::ANCHOR_POINT_Y, 90);
-    Publish(WidgetPropertyType::IMG_WIDTH, 20);
-    lv_image_get_pivot(image, &pivot);
-    zassert_equal(pivot.x, 10);
-    zassert_equal(pivot.y, 10);
-    Publish(WidgetPropertyType::IMG_HEIGHT, 150);
-    lv_image_get_pivot(image, &pivot);
-    zassert_equal(pivot.y, 60);
-    zassert_equal(Inner(widget), image);
-    zassert_equal(lv_image_get_src(image), source);
-    zassert_equal(source->data, pixels);
-    zassert_equal(lv_image_get_rotation(image), 900);
-}
+    CheckRotation(widget, 900, 10, 100);
 
-// A rendered image follows a dimension change in place only while its loaded file covers the new pixels, the
-// alpha plane included. 30 x 60 is the change a count of the colour plane alone lets through on RGB565: at two
-// bytes per pixel it looks like the 3600 bytes the 20 x 60 file holds.
-ZTEST(icon_lifecycle, test_a_live_image_resize_beyond_the_loaded_file_is_not_applied) {
-    ScopedLvglLock lock;
-    auto configuration = RotationConfiguration(IconType::Image);
-    auto context = ImageContext(*configuration, 20, 60);
-    for(auto target : { WidgetPropertyType::IMG_WIDTH, WidgetPropertyType::IMG_HEIGHT }) {
-        auto binding = configuration->bindings.front();
-        binding.target = target;
-        binding.event.selector_value = static_cast<int>(target);
-        configuration->bindings.push_back(binding);
-    }
-    TestIcon widget(1, MakeRoot(), context);
-    widget.Configure(configuration);
+    zassert_true(bench.store->Save("needle.lvimg", views_test::ImageFileBytes(ALPHA_FORMAT, 40, 100)));
+    CheckDrawnSize(widget, 20, 200);
     zassert_equal(widget.Render(), 0);
-    widget.OnActivated();
-    auto* image = Inner(widget);
-    const auto* source = static_cast<const lv_image_dsc_t*>(lv_image_get_src(image));
-    const auto* pixels = source->data;
-
-    // The descriptor and the object follow only the applied dimensions, and nothing is reloaded. The object
-    // is as big as its content once the layout has run: lv_obj_get_width() reads the last layout's result.
-    const auto check_size = [&](int width, int height) {
-        zassert_equal(static_cast<int>(source->header.w), width);
-        zassert_equal(static_cast<int>(source->header.h), height);
-        lv_obj_update_layout(image);
-        zassert_equal(lv_obj_get_width(image), width);
-        zassert_equal(lv_obj_get_height(image), height);
-        zassert_equal(Inner(widget), image);
-        zassert_equal(lv_image_get_src(image), source);
-        zassert_equal(source->data, pixels);
-    };
-    check_size(20, 60);
-
-    // Wider than the file covers: nothing is retargeted.
-    Publish(WidgetPropertyType::IMG_WIDTH, 30);
-    check_size(20, 60);
-
-    // Narrower is within it and applies.
-    Publish(WidgetPropertyType::IMG_WIDTH, 10);
-    check_size(10, 60);
-
-    // The 1200 pixels of the file exactly apply; one more row does not.
-    Publish(WidgetPropertyType::IMG_HEIGHT, 120);
-    check_size(10, 120);
-    Publish(WidgetPropertyType::IMG_HEIGHT, 121);
-    check_size(10, 120);
+    CheckDrawnSize(widget, 40, 100);
+    CheckRotation(widget, 900, 20, 50);
 }
 
 ZTEST(icon_lifecycle, test_demo_dial_geometry_and_image_rotation_baseline) {

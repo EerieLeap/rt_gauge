@@ -31,6 +31,7 @@ using eerie_leap::domain::ui_domain::ScopedLvglLock;
 using eerie_leap::domain::ui_domain::images::IMAGE_FILE_HEAD_SIZE;
 using eerie_leap::domain::ui_domain::images::ImageFileHead;
 using eerie_leap::domain::ui_domain::images::ImageFileRules;
+using eerie_leap::domain::ui_domain::images::IsImageFileName;
 using eerie_leap::domain::ui_domain::images::ParseImageFileHead;
 using eerie_leap::subsys::assets::AssetKind;
 using eerie_leap::subsys::assets::AssetReader;
@@ -156,6 +157,11 @@ size_t ImageCache::GetLoadedBytes() const {
 std::shared_ptr<const LoadedImage> ImageCache::Acquire(std::string_view name) {
     if(name.empty())
         return nullptr;
+
+    if(!IsImageFileName(name)) {
+        LOG_ERR("Image icon file '%.*s' must be a .lvimg.", static_cast<int>(name.size()), name.data());
+        return nullptr;
+    }
 
     const auto provider = assets_manager_ != nullptr ? assets_manager_->Find(AssetKind::IMAGES) : nullptr;
     if(provider == nullptr || provider->store == nullptr) {

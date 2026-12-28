@@ -156,6 +156,9 @@ void CborPropertyValueTypeToWidgetValueType(
 
     for(const auto& property : properties_config.CborPropertyValueType_m) {
         auto type = FromCborWidgetPropertyType(property.CborPropertyValueType_m_key);
+        if(IsRetiredWidgetPropertyType(type))
+            continue;
+
         auto [it, inserted] = properties.emplace(type, FromCborPropertyValue(mr, property.CborPropertyValueType_m));
         if(!inserted)
             throw std::invalid_argument(
@@ -201,6 +204,9 @@ void FromCborBindings(
         PropertyBinding binding;
 
         binding.target = FromCborWidgetPropertyType(binding_config.target);
+        if(IsRetiredWidgetPropertyType(binding.target))
+            continue;
+
         binding.event.channel = static_cast<EventChannelId>(binding_config.channel);
         binding.event.event_type = binding_config.event_type;
         binding.event.payload_key = binding_config.payload_key;

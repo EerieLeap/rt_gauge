@@ -905,6 +905,7 @@ ZTEST(image_file, test_other_names_are_not_image_files) {
     zassert_false(IsImageFileName("needle.bin"));
     zassert_false(IsImageFileName("needle.svg"));
     zassert_false(IsImageFileName("needle.lvimg.bin"));
+    zassert_false(IsImageFileName(std::string_view("a.bin\0.lvimg", 12)));
     zassert_false(IsImageFileName("needle.lvimg "));
     zassert_false(IsImageFileName("needle.lvimgs"));
     zassert_false(IsImageFileName("needle_lvimg"));

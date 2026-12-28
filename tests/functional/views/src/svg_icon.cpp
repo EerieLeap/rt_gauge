@@ -91,6 +91,7 @@ WidgetContext Context() {
     auto store = views_test::MakeAssetStore("svg-icon");
     zassert_true(store->Save("halves.svg", views_test::TextBytes(HALVES_SVG)));
     zassert_true(store->Save("wide.svg", views_test::TextBytes(WIDE_SVG)));
+    zassert_true(store->Save("wide.bin", views_test::TextBytes(WIDE_SVG)));
     zassert_true(store->Save("unsupported.svg", views_test::TextBytes(UNSUPPORTED_SVG)));
     zassert_true(store->Save("no_size.svg", views_test::TextBytes(NO_SIZE_SVG)));
     zassert_true(store->Save("text.svg", views_test::TextBytes("not an svg document")));
@@ -190,7 +191,6 @@ ZTEST(svg_icon, test_svg_is_an_icon_type_with_its_own_properties) {
     zassert_true(supports(WidgetPropertyType::FILE_PATH));
     zassert_true(supports(WidgetPropertyType::WIDTH_PX));
     zassert_true(supports(WidgetPropertyType::HEIGHT_PX));
-    zassert_false(supports(WidgetPropertyType::IMG_WIDTH));
 }
 
 ZTEST(svg_icon, test_document_renders_at_its_own_size_in_straight_alpha) {
@@ -285,7 +285,7 @@ ZTEST(svg_icon, test_documents_lvgl_cannot_draw_safely_render_nothing) {
 
 ZTEST(svg_icon, test_unusable_documents_and_sizes_render_nothing) {
     ScopedLvglLock lock;
-    for(const char* file_path : { "", "missing.svg", "text.svg", "no_size.svg", "large.svg", "many.svg" })
+    for(const char* file_path : { "", "missing.svg", "wide.bin", "text.svg", "no_size.svg", "large.svg", "many.svg" })
         zassert_false(Renders(Configuration(file_path)), "%s rendered", file_path);
 
     for(const ConfigValue& size : { ConfigValue{ -1 }, ConfigValue{ 1e20 }, ConfigValue{ 40000 } }) {

@@ -28,6 +28,7 @@ tests:
   functional.views.lz4:
     extra_configs:
       - CONFIG_EERIE_LEAP_UI_IMAGE_LZ4=y
+      - CONFIG_LV_COLOR_FORMAT_L8=y
   functional.views.rgb565_swapped.lz4:
     extra_configs:
       - CONFIG_EERIE_LEAP_UI_IMAGE_LZ4=y

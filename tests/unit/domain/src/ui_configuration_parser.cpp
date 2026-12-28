@@ -698,6 +698,24 @@ ZTEST(ui_configuration_parser, test_decodes_integer_widget_property_keys) {
     CompareParserUiConfigurations(*configuration, *round_tripped);
 }
 
+ZTEST(ui_configuration_parser, test_retired_image_dimensions_and_bindings_are_ignored) {
+    UiConfigurationCborParser parser;
+    auto configuration = CreateParserTestUiConfiguration();
+    auto serialized = parser.Serialize(*configuration);
+    auto& stored = serialized->CborScreenConfig_m[0].CborWidgetConfig_m[0];
+    for(const uint32_t id : { 17U, 18U }) {
+        stored.properties.CborPropertyValueType_m.front().CborPropertyValueType_m_key = id;
+        stored.CborPropertyBinding_m.front().target = id;
+
+        auto decoded = parser.Deserialize(Mrm::GetDefaultPmr(), *serialized);
+        const auto& widget = *decoded->screen_configurations[0]->widget_configurations[0];
+        zassert_equal(widget.properties.size(), stored.properties.CborPropertyValueType_m.size() - 1);
+        zassert_false(widget.properties.contains(static_cast<WidgetPropertyType>(id)));
+        zassert_equal(widget.bindings.size(), 1U);
+        zassert_equal(widget.bindings.front().target, WidgetPropertyType::IS_VISIBLE);
+    }
+}
+
 ZTEST(ui_configuration_parser, test_rejects_legacy_text_widget_property_keys) {
     auto payload = WidgetPropertyPayload({ 0xa1, 0x68, 'W', 'I', 'D', 'T', 'H', '_', 'P', 'X', 0x18, 0x50 });
     auto decoded = make_unique_pmr<CborUiConfig>(Mrm::GetDefaultPmr());

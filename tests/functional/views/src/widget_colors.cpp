@@ -17,6 +17,7 @@
 #include "views/themes/dark_bw_theme.h"
 #include "views/themes/dark_theme.h"
 #include "views/themes/default_theme.h"
+#include "views/utilities/image_cache.h"
 #include "views/widgets/basic/icon_widget/icon_widget.h"
 #include "views/widgets/basic/icons/icon_factory.h"
 #include "views/widgets/indicators/horizontal_chart_indicator/horizontal_chart_indicator.h"
@@ -222,14 +223,13 @@ ZTEST(widget_colors, test_animation_simulator_gallery) {
         std::shared_ptr<WidgetConfiguration> needle;
         if(index == 2) {
             auto store = views_test::MakeAssetStore("animation-gallery");
-            std::array<uint8_t, 8 * 28 * 4> pixels{};
-            pixels.fill(255);
-            zassert_true(store->Save("needle.bin", pixels));
+            zassert_true(
+                store->Save("needle.lvimg", views_test::ImageFileBytes(views_test::ALPHA_IMAGE_FORMAT, 8, 28))
+            );
             context.assets_manager = views_test::MakeAssetsManager(AssetKind::IMAGES, std::move(store));
+            context.image_cache = std::make_shared<ImageCache>(context.assets_manager);
             needle = views_test::NeedleConfiguration(2, IconType::Image);
-            needle->properties[WidgetPropertyType::FILE_PATH] = std::pmr::string("needle.bin");
-            needle->properties[WidgetPropertyType::IMG_WIDTH] = 8;
-            needle->properties[WidgetPropertyType::IMG_HEIGHT] = 28;
+            needle->properties[WidgetPropertyType::FILE_PATH] = std::pmr::string("needle.lvimg");
             configuration->properties[WidgetPropertyType::START_ANGLE] = 180;
             configuration->properties[WidgetPropertyType::END_ANGLE] = 450;
             configuration->properties[WidgetPropertyType::VALUE] = 25;

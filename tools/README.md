@@ -163,7 +163,7 @@ name, never by a path. `KIND` is a name or a number, as in the table; what a uni
 access, size cap and extensions) is what `assets kinds` prints, one line per kind:
 
 ```
-kind 0  images  dir ui_assets/images  access RWD  max 4194304 B  ext .bin .lvimg .svg  avail yes  fmt RGB565A8 (0x14)  fmts RGB565 RGB565A8  cmps lz4
+kind 0  images  dir ui_assets/images  access RWD  max 4194304 B  ext .lvimg .svg  avail yes  fmt RGB565A8 (0x14)  fmts RGB565 RGB565A8  cmps lz4
 kind 4  logs  dir logs  access R-D  max none  ext .mf4  avail yes
 ```
 
@@ -171,7 +171,7 @@ kind 4  logs  dir logs  access R-D  max none  ext .mf4  avail yes
 not (`R-D`: logs can be downloaded and deleted, not uploaded), `max` is the largest upload (`none` for a
 kind that takes none) and `avail` says whether the volume is mounted now. The image keys:
 
-- `fmt` appears for a kind of raw pixel files (`.bin`), the LVGL colour format they must be in (`RGB565A8` 0x14 on a
+- `fmt` identifies the display's native LVGL colour format with alpha (`RGB565A8` 0x14 on a
   16-bit build, `AL88` 0x15 on an 8-bit one; unknown numbers are printed in hex).
 - `fmts` appears for a kind that takes `.lvimg` files: the colour formats such a file may be in, by name (`L8` 0x06,
   `RGB565` 0x12, `RGB565A8` 0x14, `AL88` 0x15; an unknown number is printed in hex). A 16-bit build lists
@@ -179,13 +179,11 @@ kind that takes none) and `avail` says whether the volume is mounted now. The im
 - `cmps` appears where the unit decompresses image files: the compression methods a `.lvimg` may use (`lz4`, `rle`;
   an unknown number is printed in hex).
 
-A unit whose `ext` list lacks `.lvimg` takes only the raw `.bin` form.
-
 #### Image files
 
-An image file that describes itself is LVGL 9's binary image file: a 12-byte header (the colour format, the width,
-the height and the stride), then the pixels. It is named `*.lvimg`, and the unit takes its size and format from the
-file, so no `_<w>x<h>` is needed in the name and `IMG_WIDTH` / `IMG_HEIGHT` are not set for it. Make one with
+The gauge accepts `.lvimg` files for image icons and [`.svg` documents](../app/docs/ui/SVG_ICONS.md) for SVG icons.
+A `.lvimg` is LVGL 9's binary image file: a 12-byte header (the colour format, width, height and stride),
+then the pixel data. The file supplies its own size and format. Make one with
 `LVGLImage.py` (`pip install pypng lz4`), in a colour format that `assets kinds` lists under `fmts`:
 
 | Picture | 16-bit unit (`fmts` `RGB565 RGB565A8`) | 8-bit unit (`fmts` `L8 AL88`) |
@@ -211,23 +209,13 @@ The unit looks at an upload's header as soon as the first chunk arrives. A file 
 error 18 (`bad content`), and the client prints the unit's sentence, so a wrong colour format costs one request:
 
 ```
-$ python3 tools/smp_can_client.py --serial /dev/ttyACM0 assets put images logo.lvimg ./out/logo.bin
+$ python3 tools/smp_can_client.py --serial /dev/ttyACM0 assets put images logo.lvimg ./out/logo.lvimg
 error: group 70 error 18 (bad content: the file is not what the kind takes): Not an LVGL image file: it starts with 0x00, not 0x19.
 ```
 
 `assets ls` prints the size, the colour format and, for a compressed file, the method after the name of an image
 whose header the unit could read: `466x466 RGB565`, `15x220 RGB565A8 lz4`. A `rename` keeps a name's extension
-(`a.lvimg` cannot become `a.bin`).
-
-The older form is the raw `.bin`: the pixels alone, at the size `IMG_WIDTH` and `IMG_HEIGHT` of the widget say, in the
-`fmt` the kind reports. To make one, convert the picture to that format and cut off the 12-byte header the tool
-writes:
-
-```shell
-python3 tools/LVGLImage.py --ofmt BIN --cf RGB565A8 -o ./out logo.png   # 16-bit unit; --cf AL88 for an 8-bit one
-tail -c +13 ./out/logo.bin > logo_unit.bin
-python3 tools/smp_can_client.py --serial /dev/ttyACM0 assets put images logo.bin ./logo_unit.bin
-```
+(`a.lvimg` cannot become `a.svg`).
 
 When a unit's firmware changes its colour depth, the files it holds are in the old format: encode them again and
 upload them again. See [IMAGE_FILES.md](../app/docs/ui/IMAGE_FILES.md) for what the unit checks and how an
