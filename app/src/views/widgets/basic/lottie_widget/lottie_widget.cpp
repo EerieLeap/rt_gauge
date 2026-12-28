@@ -9,6 +9,7 @@
 #include "subsys/assets/asset_kind.h"
 #include "subsys/assets/asset_provider.h"
 #include "subsys/assets/asset_store.h"
+#include "subsys/assets/assets_manager.h"
 #include "utilities/memory/memory_resource_manager.h"
 #include "utilities/memory/scoped_new_resource.h"
 
