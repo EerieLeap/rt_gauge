@@ -24,10 +24,10 @@ index 2299ff58c..f33a87f69 100644
  /**
   * Draw vector graphics with SW render.
 diff --git a/src/draw/sw/lv_draw_sw_img.c b/src/draw/sw/lv_draw_sw_img.c
-index 7e6780010..c263c21b0 100644
+index d58430c3f..3bb8fcdbf 100644
 --- a/src/draw/sw/lv_draw_sw_img.c
 +++ b/src/draw/sw/lv_draw_sw_img.c
-@@ -535,68 +535,93 @@ static void transform_and_recolor(lv_draw_task_t * t, const lv_draw_image_dsc_t
+@@ -537,68 +537,93 @@ static void transform_and_recolor(lv_draw_task_t * t, const lv_draw_image_dsc_t
      if(cf_final == LV_COLOR_FORMAT_RGB565A8) {
          /*RGB565A8 images will blended as RGB565 + mask
           *Therefore the stride can be different. */
@@ -152,10 +152,10 @@ index 7e6780010..c263c21b0 100644
      }
  
 diff --git a/src/draw/sw/lv_draw_sw_transform.c b/src/draw/sw/lv_draw_sw_transform.c
-index bf2a248c9..83d8b1a55 100644
+index b6d722095..e99171dee 100644
 --- a/src/draw/sw/lv_draw_sw_transform.c
 +++ b/src/draw/sw/lv_draw_sw_transform.c
-@@ -28,9 +28,25 @@ typedef struct {
+@@ -26,6 +26,19 @@ typedef struct {
      lv_point_t pivot;
  } point_transform_dsc_t;
  
@@ -172,6 +172,10 @@ index bf2a248c9..83d8b1a55 100644
 +    int32_t y0_ups;
 +} transform_map_t;
 +
+ /**
+  * A run of a row walk: destination pixels next to each other whose source coordinates
+  * (see `transform_coord()`) are produced by stepping. The run's first coordinate is
+@@ -43,6 +56,9 @@ typedef struct {
  /**********************
   *  STATIC PROTOTYPES
   **********************/
@@ -179,9 +183,9 @@ index bf2a248c9..83d8b1a55 100644
 +static inline int64_t transform_div(int64_t n, int64_t d);
 +
  /**
-  * Find the sub-range of [x_from, x_to) where lo <= base + ((step * x) >> 8) <= hi.
-  * As the coordinate is a linear (monotonic) function of `x` the result is an interval.
-@@ -137,29 +153,6 @@ void lv_draw_sw_transform(const lv_area_t * dest_area, const void * src_buf,
+  * The source coordinate of the `x`-th destination pixel of a row. It gives the per-row
+  * base, and the row walks step to the same values (see `transform_walk_start()`).
+@@ -193,27 +209,6 @@ void lv_draw_sw_transform(const lv_area_t * dest_area, const void * src_buf,
  {
      LV_UNUSED(sup);
  
@@ -205,13 +209,11 @@ index bf2a248c9..83d8b1a55 100644
 -    tr_dsc.cosma = (c1 * (10 - angle_rem) + c2 * angle_rem) / 10;
 -    tr_dsc.sinma = tr_dsc.sinma >> (LV_TRIGO_SHIFT - 10);
 -    tr_dsc.cosma = tr_dsc.cosma >> (LV_TRIGO_SHIFT - 10);
--    tr_dsc.pivot_x_256 = tr_dsc.pivot.x * 256;
--    tr_dsc.pivot_y_256 = tr_dsc.pivot.y * 256;
 -
      int32_t dest_w = lv_area_get_width(dest_area);
      int32_t dest_h = lv_area_get_height(dest_area);
  
-@@ -204,31 +197,17 @@ void lv_draw_sw_transform(const lv_area_t * dest_area, const void * src_buf,
+@@ -258,31 +253,17 @@ void lv_draw_sw_transform(const lv_area_t * dest_area, const void * src_buf,
      LV_UNUSED(xs_step_256);
      LV_UNUSED(ys_step_256);
  
@@ -239,8 +241,8 @@ index bf2a248c9..83d8b1a55 100644
 -
 -    int64_t xin0 = -(int64_t)tr_dsc.pivot.x;
 -    int64_t yin0 = -(int64_t)tr_dsc.pivot.y;
--    int32_t x0_ups = (int32_t)(((cosma * xin0 - sinma * yin0) * 64) / tr_dsc.scale_x) + tr_dsc.pivot_x_256 + 0x80;
--    int32_t y0_ups = (int32_t)(((sinma * xin0 + cosma * yin0) * 64) / tr_dsc.scale_y) + tr_dsc.pivot_y_256 + 0x80;
+-    int32_t x0_ups = (int32_t)(((cosma * xin0 - sinma * yin0) * 64) / tr_dsc.scale_x - xin0 * 256 + 0x80);
+-    int32_t y0_ups = (int32_t)(((sinma * xin0 + cosma * yin0) * 64) / tr_dsc.scale_y - yin0 * 256 + 0x80);
 +    transform_map_t map;
 +    transform_map_init(&map, draw_dsc);
 +    int32_t sxx = map.sxx;
@@ -252,7 +254,7 @@ index bf2a248c9..83d8b1a55 100644
  
      /*If scaled only, keep the source coordinates inside the image to avoid
       *fading out the last column/row due to the rounding of the steps.
-@@ -331,10 +310,94 @@ void lv_draw_sw_transform(const lv_area_t * dest_area, const void * src_buf,
+@@ -385,10 +366,93 @@ void lv_draw_sw_transform(const lv_area_t * dest_area, const void * src_buf,
      }
  }
  
@@ -271,8 +273,9 @@ index bf2a248c9..83d8b1a55 100644
 +
 +    int32_t y;
 +    for(y = dest_area->y1; y <= dest_area->y2; y++) {
-+        int32_t xs_ups = map.x0_ups + (int32_t)(((int64_t)map.sxy * y) >> 8);
-+        int32_t ys_ups = map.y0_ups + (int32_t)(((int64_t)map.syy * y) >> 8);
++        /*The row's base exactly as `lv_draw_sw_transform` computes it*/
++        int32_t xs_ups = transform_coord(map.x0_ups, map.sxy, y);
++        int32_t ys_ups = transform_coord(map.y0_ups, map.syy, y);
 +
 +        int32_t xa, xb, ya, yb;
 +        transform_safe_interval(xs_ups, map.sxx, 0, hi_x, dest_area->x1, x_end, &xa, &xb);
@@ -320,8 +323,6 @@ index bf2a248c9..83d8b1a55 100644
 +    tr_dsc.cosma = (c1 * (10 - angle_rem) + c2 * angle_rem) / 10;
 +    tr_dsc.sinma = tr_dsc.sinma >> (LV_TRIGO_SHIFT - 10);
 +    tr_dsc.cosma = tr_dsc.cosma >> (LV_TRIGO_SHIFT - 10);
-+    tr_dsc.pivot_x_256 = tr_dsc.pivot.x * 256;
-+    tr_dsc.pivot_y_256 = tr_dsc.pivot.y * 256;
 +
 +    /*Compute the steps and the anchor point of the inverse transformation analytically.*/
 +    int32_t sinma = tr_dsc.sinma;
@@ -340,14 +341,14 @@ index bf2a248c9..83d8b1a55 100644
 +
 +    int64_t xin0 = -(int64_t)tr_dsc.pivot.x;
 +    int64_t yin0 = -(int64_t)tr_dsc.pivot.y;
-+    map->x0_ups = (int32_t)transform_div((cosma * xin0 - sinma * yin0) * 64, tr_dsc.scale_x) + tr_dsc.pivot_x_256 + 0x80;
-+    map->y0_ups = (int32_t)transform_div((sinma * xin0 + cosma * yin0) * 64, tr_dsc.scale_y) + tr_dsc.pivot_y_256 + 0x80;
++    map->x0_ups = (int32_t)(transform_div((cosma * xin0 - sinma * yin0) * 64, tr_dsc.scale_x) - xin0 * 256 + 0x80);
++    map->y0_ups = (int32_t)(transform_div((sinma * xin0 + cosma * yin0) * 64, tr_dsc.scale_y) - yin0 * 256 + 0x80);
 +}
 +
  /**
   * `(32 << 8) / alpha_sum` for every possible alpha sum, so the alpha weighted color
   * interpolation can normalize without a division. Most MCU cores, Xtensa included, have no
-@@ -1585,6 +1648,13 @@ static void transform_al88(const uint8_t * src, int32_t src_w, int32_t src_h, in
+@@ -1690,6 +1754,13 @@ static void transform_al88(const uint8_t * src, int32_t src_w, int32_t src_h, in
  
  #endif
  
@@ -361,7 +362,7 @@ index bf2a248c9..83d8b1a55 100644
  static void transform_safe_interval(int32_t base, int32_t step, int32_t lo, int32_t hi,
                                      int32_t x_from, int32_t x_to, int32_t * res_from, int32_t * res_to)
  {
-@@ -1604,19 +1674,23 @@ static void transform_safe_interval(int32_t base, int32_t step, int32_t lo, int3
+@@ -1712,8 +1783,8 @@ static void transform_safe_interval(int32_t base, int32_t step, int32_t lo, int3
          if(lo_n > 0 || hi_n < 0) xb = xa;
      }
      else if(step > 0) {
@@ -369,12 +370,10 @@ index bf2a248c9..83d8b1a55 100644
 -        int64_t to = hi_n >= 0 ? hi_n / step : -((-hi_n + step - 1) / step);        /* floor(hi_n / step) */
 +        int64_t from = lo_n > 0 ? transform_div(lo_n + step - 1, step) : -transform_div(-lo_n, step);     /* ceil(lo_n / step) */
 +        int64_t to = hi_n >= 0 ? transform_div(hi_n, step) : -transform_div(-hi_n + step - 1, step);      /* floor(hi_n / step) */
+         if(from < x_from) from = x_from;
          if(from > x_to) from = x_to;
-+        if(from < x_from) from = x_from;
-         if(to < x_from - 1) to = x_from - 1;
-+        if(to > x_to - 1) to = x_to - 1;
-         if((int32_t)from > xa) xa = (int32_t)from;
-         if((int32_t)(to + 1) < xb) xb = (int32_t)(to + 1);
+         if(to < (int64_t)x_from - 1) to = (int64_t)x_from - 1;
+@@ -1723,8 +1794,8 @@ static void transform_safe_interval(int32_t base, int32_t step, int32_t lo, int3
      }
      else {
          int64_t step_p = -(int64_t)step;
@@ -382,10 +381,6 @@ index bf2a248c9..83d8b1a55 100644
 -        int64_t from = hi_n <= 0 ? ((-hi_n) + step_p - 1) / step_p : -(hi_n / step_p);   /* ceil(hi_n / step) */
 +        int64_t to = lo_n <= 0 ? transform_div(-lo_n, step_p) : -transform_div(lo_n + step_p - 1, step_p);     /* floor(lo_n / step) */
 +        int64_t from = hi_n <= 0 ? transform_div((-hi_n) + step_p - 1, step_p) : -transform_div(hi_n, step_p); /* ceil(hi_n / step) */
+         if(from < x_from) from = x_from;
          if(from > x_to) from = x_to;
-+        if(from < x_from) from = x_from;
-         if(to < x_from - 1) to = x_from - 1;
-+        if(to > x_to - 1) to = x_to - 1;
-         if((int32_t)from > xa) xa = (int32_t)from;
-         if((int32_t)(to + 1) < xb) xb = (int32_t)(to + 1);
-     }
+         if(to < (int64_t)x_from - 1) to = (int64_t)x_from - 1;

@@ -37,8 +37,10 @@ PATCH_SETS=(
     "app/patches/modules/lvgl|lvgl"
 )
 
+# The patches of a set in the order the build applies them (CMake sorts bytewise); -r gives the reverse order,
+# in which patches that stack on one file come off.
 patches_in() {
-    find "$REPO_ROOT/$1" -name '*.patch' | sort
+    find "$REPO_ROOT/$1" -name '*.patch' | LC_ALL=C sort "${@:2}"
 }
 
 is_applied() {
@@ -56,7 +58,7 @@ revert_patches() {
                 echo "  revert  $project: $(basename "$patch")"
                 git -C "$target" apply --reverse "$patch"
             fi
-        done < <(patches_in "$dir")
+        done < <(patches_in "$dir" -r)
 
         if [[ -n "$(git -C "$target" status --porcelain --untracked-files=no)" ]]; then
             echo "error: $target has local changes that are not from $dir:" >&2

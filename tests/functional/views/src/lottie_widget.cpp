@@ -95,8 +95,13 @@ std::vector<uint8_t> Pixels(lv_obj_t* animation) {
     return { buffer->data, buffer->data + buffer->header.stride * buffer->header.h };
 }
 
+// The widget wraps the frame callback lv_lottie_get_anim() looks for: the playback is the object's one animation.
+lv_anim_t* Playback(lv_obj_t* animation) {
+    return lv_anim_get(animation, nullptr);
+}
+
 bool IsPaused(lv_obj_t* animation) {
-    return lv_anim_is_paused(lv_lottie_get_anim(animation));
+    return lv_anim_is_paused(Playback(animation));
 }
 
 void Tick(uint32_t elapsed) {
@@ -145,7 +150,7 @@ ZTEST(lottie_widget, test_bundled_spinner_renders_at_widget_size_in_straight_alp
     zassert_equal(buffer->header.cf, LV_COLOR_FORMAT_ARGB8888);
     zassert_false(lv_draw_buf_has_flag(buffer, LV_IMAGE_FLAGS_PREMULTIPLIED));
     // 120 frames at the authored 60 fps.
-    zassert_equal(lv_anim_get_time(lv_lottie_get_anim(animation)), 2000);
+    zassert_equal(lv_anim_get_time(Playback(animation)), 2000);
 
     // The ring is drawn before the widget ever plays; its middle stays empty.
     zassert_true(Pixel(animation, 50, 13).alpha > 0);
@@ -168,7 +173,7 @@ ZTEST(lottie_widget, test_playback_follows_processing_at_the_authored_frame_rate
 
     auto* animation = LottieObject(widget);
     zassert_not_null(animation);
-    zassert_equal(lv_anim_get_time(lv_lottie_get_anim(animation)), 1000);
+    zassert_equal(lv_anim_get_time(Playback(animation)), 1000);
     zassert_true(IsPaused(animation));
     CheckFade(animation, 0);
     Tick(250);

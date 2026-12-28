@@ -37,7 +37,16 @@ lv_anim_exec_xcb_t render_frame = nullptr;
 // ThorVG allocates its model and renderer state with plain `new`; keep that off the libc arena.
 void RenderFrameOnExtHeap(void* lottie, int32_t frame) {
     const ScopedNewResource ext_heap(Mrm::GetExtPmr());
+    // lv_lottie finds its animation by its own callback (to hold a hidden animation on its last rendered frame), so
+    // the animation carries that callback while the frame renders.
+    auto* animation = lv_anim_get(lottie, RenderFrameOnExtHeap);
+    if(animation != nullptr)
+        lv_anim_set_exec_cb(animation, render_frame);
+
     render_frame(lottie, frame);
+
+    if(animation != nullptr)
+        lv_anim_set_exec_cb(animation, RenderFrameOnExtHeap);
 }
 
 } // namespace
@@ -125,11 +134,12 @@ lv_obj_t* LottieWidget::Create() {
     // Starting its animation fails on a full LVGL heap, and lv_lottie_set_src_data() does not check.
     auto* animation = lv_lottie_get_anim(lottie);
     if(animation != nullptr) {
-        render_frame = animation->exec_cb;
-        lv_anim_set_exec_cb(animation, RenderFrameOnExtHeap);
         lv_lottie_set_draw_buf(lottie, &draw_buf_);
         // ThorVG parses a copy and renders the first frame, so the asset can go once this returns.
         lv_lottie_set_src_data(lottie, source.data(), source.size());
+        // lv_lottie sets up the animation it finds by its own callback, so the callback is wrapped only now.
+        render_frame = animation->exec_cb;
+        lv_anim_set_exec_cb(animation, RenderFrameOnExtHeap);
     }
 
     // A zero duration means ThorVG could not parse the asset.
@@ -154,7 +164,11 @@ void LottieWidget::SetPlaying(bool playing) {
     if(lv_lottie_ == nullptr || playing == is_playing_)
         return;
 
-    auto* animation = lv_lottie_get_anim(lv_lottie_);
+    // lv_lottie_get_anim() looks for lv_lottie's own callback, which the animation no longer carries.
+    auto* animation = lv_anim_get(lv_lottie_, RenderFrameOnExtHeap);
+    if(animation == nullptr)
+        return;
+
     if(playing)
         lv_anim_resume(animation);
     else
