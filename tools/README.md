@@ -210,7 +210,7 @@ error 18 (`bad content`), and the client prints the unit's sentence, so a wrong 
 
 ```
 $ python3 tools/smp_can_client.py --serial /dev/ttyACM0 assets put images logo.lvimg ./out/logo.lvimg
-error: group 70 error 18 (bad content: the file is not what the kind takes): Not an LVGL image file: it starts with 0x00, not 0x19.
+error: group 70 error 18 (bad content: the file is not what the kind takes): Colour format 0x15 is not one this unit draws (it draws 0x12 RGB565, 0x14 RGB565A8).
 ```
 
 `assets ls` prints the size, the colour format and, for a compressed file, the method after the name of an image

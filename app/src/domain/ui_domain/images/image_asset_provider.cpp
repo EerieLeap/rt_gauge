@@ -111,7 +111,7 @@ AssetProvider MakeImageAssetProvider(std::shared_ptr<AssetStore> store) {
         .extensions = EXTENSIONS,
         .access = ACCESS,
         .max_size = CONFIG_EERIE_LEAP_UI_IMAGE_MAX_SIZE,
-        // KINDS fmt identifies the display's native colour capability, not a file's format.
+        // KINDS fmt: the display's native format with alpha, which tells a client its colour depth.
         .pixel_format = static_cast<uint32_t>(LV_COLOR_FORMAT_NATIVE_WITH_ALPHA) };
 
     provider.image.formats = BuildFormats().Span();

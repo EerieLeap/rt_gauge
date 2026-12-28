@@ -1336,6 +1336,7 @@ ZTEST(smp_ui, test_images_group_hides_and_refuses_legacy_files_without_changing_
     ));
     bad_name(fixture.client->Write(GROUP, std::to_underlying(AssetCommand::DELETE), name));
     zassert_true(std::ranges::equal(store->Load("old.bin"), legacy));
+    zassert_true(store->Delete("old.bin"));
     zassert_true(store->Delete("new.lvimg"));
 }
 

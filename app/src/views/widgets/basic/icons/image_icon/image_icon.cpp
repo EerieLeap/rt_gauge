@@ -36,6 +36,7 @@ int ImageIcon::ApplyTheme(const ITheme&) {
     return 0;
 }
 
+// IconWidget builds a new icon for every render, so an icon renders once.
 int ImageIcon::DoRender() {
     const auto path = properties_->GetAs<std::pmr::string>(WidgetPropertyType::FILE_PATH, "");
     if(context_.image_cache == nullptr) {
@@ -43,21 +44,17 @@ int ImageIcon::DoRender() {
         return -1;
     }
 
-    if(lv_image_ != nullptr)
-        lv_image_set_src(lv_image_, nullptr);
-
     image_ = context_.image_cache->Acquire(path);
     if(image_ == nullptr)
         return -1;
 
-    if(lv_image_ == nullptr) {
-        lv_image_ = lv_image_create(parent_->GetObject());
-        container_ = std::make_shared<Frame>(Frame::Create(lv_image_).Build());
-        lv_image_set_antialias(lv_image_, true);
-        lv_obj_set_size(lv_image_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_align(lv_image_, LV_ALIGN_CENTER);
-    }
+    lv_image_ = lv_image_create(parent_->GetObject());
+    container_ = std::make_shared<Frame>(Frame::Create(lv_image_).Build());
+    lv_image_set_antialias(lv_image_, true);
+    lv_obj_set_size(lv_image_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_align(lv_image_, LV_ALIGN_CENTER);
     lv_image_set_src(lv_image_, image_->GetDescriptor());
+
     return 0;
 }
 
