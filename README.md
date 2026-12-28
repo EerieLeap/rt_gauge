@@ -4,7 +4,8 @@ This project is the firmware implementation for a round gauge display device, de
 
 ## Getting Started
 
-Development environment is based on [Docker](https://www.docker.com/). Use `example.docker-compose.yml` as an example. Rename to `docker-compose.yml` to use it.
+Development uses [Docker](https://www.docker.com/). Copy `example.docker-compose.yml` to `docker-compose.yml`
+or open the VS Code dev container. For an existing Compose setup, merge the `ccache` volume and rebuild the image.
 
 ### Hardware Access From Container
 
@@ -28,13 +29,52 @@ initialized, run `tools/update_zephyr.sh` from the repository root. It removes t
 its modules and the Espressif blobs, then reapplies the patches. Use `tools/update_zephyr.sh --check` to check the
 patches without updating.
 
-For VS Code build setup examples, refer to `.vscode_example/tasks.json`. Alternatively, you can build the application using the following command:
+#### Incremental builds
+
+Run [scripts/build.sh](scripts/build.sh) from the repository root. It configures each profile once,
+then reuses that directory without passing the OpenOCD paths or extra CMake arguments again.
+Those arguments force reconfiguration even if nothing changed.
 
 ```shell
-west build -b $BOARD app
+scripts/build.sh s3                 # build/s3, MCUboot + signed S3 application
+scripts/build.sh p4                 # build/p4, MCUboot + signed P4 application
+scripts/build.sh native             # build/native
+scripts/build.sh qemu-a9            # build/qemu-a9
+scripts/build.sh s3-bench           # build/s3-bench, console SMP and shell
+scripts/build.sh s3-display-bench   # build/s3-display-bench, also ui_bench
+scripts/build.sh s3 --pristine      # reconfigure and rebuild only this profile
 ```
 
-where `$BOARD` is the target board.
+Keep `build/tidy` for lint. Never clean or configure `build` itself: it is now the parent of all
+profiles. If migrating from a single `build` tree, retire that tree before creating the profiles.
+Use `--pristine` on the affected profile after changing toolchains, cache launchers or configuration
+arguments. After initial setup `west build -d build/s3` is enough. A compile-only shortcut is
+`ninja -C build/s3/app app`; this builds the app archive, **not** all of rt_core or a flashable image.
+
+For VS Code, copy the [example tasks](.vscode_example/tasks.json) and [launch configurations](.vscode_example/launch.json)
+into `.vscode` on first use. For existing files, compare with `code --diff .vscode/tasks.json .vscode_example/tasks.json`
+and the equivalent for `launch.json`. Merge the build tasks, `inputs`, task references and executable paths;
+keep personal settings. Replace any legacy hardware task missing `--sysbuild` before flashing.
+
+#### Compiler cache
+
+The Docker image and test CI use the same [verified ccache release](scripts/install_ccache.sh).
+Both Compose examples persist the 20 GiB local cache across container rebuilds. Outside Docker,
+install into a directory on `PATH` before the distro binary, for example in the active west virtualenv:
+
+```shell
+scripts/install_ccache.sh "${VIRTUAL_ENV:?Activate the west virtualenv first}/bin"
+export CCACHE_MAXSIZE=20Gi
+ccache --version
+scripts/build.sh native --pristine
+ccache -s
+```
+
+Zephyr selects the launcher automatically. Look for `Found Ccache` with a suitable version, not just
+Picolibc's `Using ccache`. Zephyr requires 4.12 or newer for GCC `-specs`; do not ignore those options.
+Repeat the pristine build to check **hits**;
+a no-change incremental build should not invoke the compiler at all. The cache does not skip linking.
+CI keeps clean build trees and restores only compiler entries by platform, profile and toolchain.
 
 Currently, the following boards are supported:
 
@@ -50,21 +90,22 @@ Currently, the following boards are supported:
 two image slots, the application is linked for the first and signed, and only MCUboot starts it. A plain `west build` of
 a SoC board (without `--sysbuild`) builds an ESP simple-boot image instead, linked for and flashed at 0x0: it boots, but it
 overwrites MCUboot and ignores the slot layout, so no update can follow. To get MCUboot back, flash a sysbuild build with
-`west flash --erase` (see below). A sysbuild directory holds the two images in `mcuboot/` and `app/`
-(the application's ELF is `build/app/zephyr/zephyr.elf`, the signed image `build/app/zephyr/zephyr.signed.bin`).
+`west flash -d build/s3 --erase` (substitute `build/p4` for the P4; see below). A sysbuild directory holds
+the two images in `mcuboot/` and `app/` (e.g. `build/s3/app/zephyr/zephyr.elf` and `build/s3/app/zephyr/zephyr.signed.bin`).
 Simulated boards build without it (sysbuild on them builds only the application, since only the Waveshare boards select
 MCUboot), so do not make `--sysbuild` a default with `west config build.sysbuild true`.
 
 ```shell
-west build -p auto -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app
-west build -p auto -b esp32p4_wifi6_touch_lcd_5/esp32p4/hpcore --sysbuild ./app
+west build -d build/s3 -p auto -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app
+west build -d build/p4 -p auto -b esp32p4_wifi6_touch_lcd_5/esp32p4/hpcore --sysbuild ./app
 ```
 
 The bench build (shell, SMP over the console, stack reports; see [tools/README.md](tools/README.md)) adds `app/bench.conf`
 to the application image only:
 
 ```shell
-west build -d build_bench -p always -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app -- -DEXTRA_CONF_FILE=bench.conf
+west build -d build/s3-bench -p auto -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app -- -DEXTRA_CONF_FILE=bench.conf
+west build -d build/s3-display-bench -p auto -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app -- '-DEXTRA_CONF_FILE=bench.conf;display_bench.conf'
 ```
 
 (`-Dapp_EXTRA_CONF_FILE=bench.conf` addresses the application image by name and does the same. Do not give MCUboot a
@@ -81,7 +122,7 @@ MSPI, input and the other board drivers that MCUboot does not need, which it mus
 
 Every sysbuild build ends with `scripts/check_image_sizes.py`, which fails the build when MCUboot outgrows its boot
 partition or the signed application outgrows `slot0` minus the swap trailer, and prints both margins. It also compares
-the two images' partition tables. Run it by hand on a build directory with `scripts/check_image_sizes.py build`.
+the two images' partition tables. Run it by hand with e.g. `scripts/check_image_sizes.py build/s3`.
 
 Images are signed with the development key, `modules/eerie_leap_rt_core/keys/dev-ec-p256.pem`. It is public and protects
 nothing: it only keeps a bench unit from accepting images that were not built for this project. Release images are built
@@ -95,7 +136,9 @@ pass an absolute path, quoted because it is a Kconfig string: `-- '-DSB_CONFIG_B
 Running and debugging in a simulator can be more convenient and time-efficient. To run the compiled application in a simulator, use:
 
 ```shell
-west build -t run
+west build -d build/native -t run
+# Or, for QEMU:
+west build -d build/qemu-a9 -t run
 ```
 
 For VS Code debugging setup examples, refer to `.vscode_example/launch.json`.
@@ -105,7 +148,7 @@ For VS Code debugging setup examples, refer to `.vscode_example/launch.json`.
 Once the application is built, flash it to the target board with:
 
 ```shell
-west flash
+west flash -d build/s3   # or build/p4, build/s3-bench or build/s3-display-bench
 ```
 
 For a sysbuild directory this writes MCUboot and then the application into `slot0` (`--domain mcuboot` or `--domain app`
@@ -134,7 +177,7 @@ afterwards. Updates after that go over the air.
    first image, and then MCUboot and the application are written:
 
    ```shell
-   west flash --erase
+   west flash -d build/s3 --erase   # use the directory for the connected board
    ```
 
    The erase also removes the BLE bonds, so the configurator app pairs again.
@@ -153,7 +196,7 @@ afterwards. Updates after that go over the air.
 
 **Build:**  
 ```shell
-west build -p auto -b native_sim ./app
+west build -d build/native -p auto -b native_sim ./app
 ```
 
 </details>
@@ -168,7 +211,8 @@ west build -p auto -b native_sim ./app
 
 **Build:**  
 ```shell
-west build -p auto -b qemu_cortex_a9 ./app
+west build -d build/qemu-a9 -p auto -b qemu_cortex_a9 ./app
+west build -d build/qemu-a9 -t debugserver
 ```
 
 </details>
@@ -183,19 +227,19 @@ west build -p auto -b qemu_cortex_a9 ./app
 
 **Build:**  
 ```shell
-west build -p auto -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app
+scripts/build.sh s3
 ```
 
 **Serial Monitor:**  
 ```shell
-west espressif monitor
+(cd build/s3 && west espressif monitor)
 ```
 
 **Debugging**
 
 Debugging works to some extent <a href="https://github.com/Marus/cortex-debug">Cortex-Debug</a> extension for <a href="https://marketplace.visualstudio.com/items?itemName=marus25.cortex-debug">VS Code</a> can be used for that purpose, config example set up for Docker container can be found in [.vscode_example/launch.json](.vscode_example/launch.json).
 
-For manual GDB run use ether `west debug` or run OpenOCD in one terminal:
+For manual GDB use `west debug -d build/s3 --domain app` or run OpenOCD in one terminal:
 ```shell
 /home/ubuntu/zephyr/workspace/utilities/openocd-esp32/bin/openocd \
 -f /home/ubuntu/zephyr/workspace/utilities/openocd-esp32/share/openocd/scripts/board/esp32s3-builtin.cfg \
@@ -208,9 +252,9 @@ For manual GDB run use ether `west debug` or run OpenOCD in one terminal:
 
 And GDB in another:
 ```shell
-/home/ubuntu/zephyr-sdk-0.17.4/xtensa-espressif_esp32s3_zephyr-elf/bin/xtensa-espressif_esp32s3_zephyr-elf-gdb \
+/home/ubuntu/zephyr-sdk-1.0.1/gnu/xtensa-espressif_esp32s3_zephyr-elf/bin/xtensa-espressif_esp32s3_zephyr-elf-gdb \
 -ex 'target extended-remote :3333' \
--ex 'symbol-file build/app/zephyr/zephyr.elf' \
+-ex 'symbol-file build/s3/app/zephyr/zephyr.elf' \
 -ex 'mon reset halt'   -ex 'maintenance flush register-cache' \
 -ex 'break main' \
 -ex 'continue'
@@ -227,17 +271,29 @@ And GDB in another:
 
 **Build:**  
 ```shell
-west build -p auto -b esp32p4_wifi6_touch_lcd_5/esp32p4/hpcore --sysbuild ./app
+scripts/build.sh p4
 ```
 
 **Serial Monitor:**  
 ```shell
-west espressif monitor
+(cd build/p4 && west espressif monitor)
 ```
 
 </details>
 
 ## Development
+
+### Tests
+
+`-n` keeps Twister's output and rebuilds incrementally **before running the tests**. Use distinct
+directories for the gauge and rt_core. After changing toolchains or configurations, replace `-n`
+with `-c` once to start clean. CI still uses `-c`.
+
+```shell
+west twister -n --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-native -T ./tests/functional/views
+west twister -n --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-core-native -T modules/eerie_leap_rt_core/tests
+west twister -c --disable-warnings-as-errors -j 4 -O twister-out -T ./tests
+```
 
 ### Widget Appearance
 

@@ -8,7 +8,7 @@
             "type": "cortex-debug",
             "request": "attach", // attach instead of launch, because otherwise flash write is attempted, but fails
             "cwd": "${workspaceRoot}",
-            "executable": "./build/app/zephyr/zephyr.elf",
+            "executable": "./build/s3/app/zephyr/zephyr.elf",
             "servertype": "openocd",
             "interface": "jtag",
             "toolchainPrefix": "xtensa-espressif_esp32s3_zephyr-elf",
@@ -50,7 +50,7 @@
             "preLaunchTask": "Build NativeSim",
             "type": "cppdbg",
             "request": "launch",
-            "program": "${workspaceFolder}/build/zephyr/zephyr.exe",
+            "program": "${workspaceFolder}/build/native/zephyr/zephyr.exe",
             "args": [],
             "stopAtEntry": false,
             "cwd": "${workspaceFolder}",
@@ -70,11 +70,11 @@
             }
         },
         {
-            "name": "QEMU Cortex-M3 Debug",
-            "preLaunchTask": "Build QEMU Cortex-M3",
+            "name": "QEMU Cortex A9 Debug",
+            "preLaunchTask": "Build QEMU Cortex A9",
             "type": "cppdbg",
             "request": "launch",
-            "program": "${workspaceFolder}/build/zephyr/zephyr.elf",
+            "program": "${workspaceFolder}/build/qemu-a9/zephyr/zephyr.elf",
             "args": [],
             "stopAtEntry": false,
             "cwd": "${workspaceFolder}",
@@ -90,7 +90,7 @@
                 }
             ],
             // "miDebuggerPath": "/usr/bin/gdb-multiarch",
-            "miDebuggerPath": "/zephyr-sdk-0.17.0/arm-zephyr-eabi/bin/arm-zephyr-eabi-gdb",
+            "miDebuggerPath": "/home/ubuntu/zephyr-sdk-1.0.1/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gdb",
             "logging": {
                 "engineLogging": true
             }

@@ -28,7 +28,7 @@ RUN <<EOF
     apt-get update -y
     apt-get upgrade -y
     apt-get install -y --no-install-recommends git curl ca-certificates ninja-build gperf \
-        ccache dfu-util device-tree-compiler wget \
+        dfu-util device-tree-compiler wget \
         python3 python3-dev python3-pip python3-ply python3-venv python3-setuptools python3-tk python-is-python3 \
         xz-utils file make gcc gcc-multilib g++-multilib libsdl1.2-dev libsdl2-dev libmagic1 \
         x11vnc xvfb openbox dos2unix xterm usbutils \
@@ -143,6 +143,14 @@ RUN source /home/${USERNAME}/zephyr/.venv/bin/activate && \
     west sdk install
 
 RUN git clone https://github.com/zephyrproject-rtos/net-tools /home/${USERNAME}/zephyr/net-tools
+
+USER root
+COPY scripts/install_ccache.sh /tmp/install_ccache.sh
+RUN bash /tmp/install_ccache.sh /usr/local/bin
+
+USER ${USERNAME}
+ENV CCACHE_DIR=/home/${USERNAME}/.cache/ccache CCACHE_MAXSIZE=20Gi
+RUN mkdir -p "$CCACHE_DIR"
 
 WORKDIR /home/${USERNAME}/zephyr/workspace/project
 CMD ["bash"]

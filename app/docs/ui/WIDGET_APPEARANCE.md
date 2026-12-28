@@ -624,6 +624,6 @@ for name, (indices, captions) in groups.items():
 PY
 ```
 
-The interactive application remains available with `west build -p auto -b native_sim ./app`
-and `west build -t run` on an SDL-capable display. Its sample configuration is
+The interactive application remains available with `scripts/build.sh native`
+and `west build -d build/native -t run` on an SDL-capable display. Its sample configuration is
 independent of the deterministic gallery above.

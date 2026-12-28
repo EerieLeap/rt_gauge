@@ -4,62 +4,68 @@
         {
             "label": "Build 1.75AMO",
             "type": "shell",
-            "command": "west build -p auto -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app",
+            "command": "scripts/build.sh s3",
             "group": {
                 "kind": "build",
                 "isDefault": true
             },
             "problemMatcher": ["$gcc"],
-            "detail": "Build the gauge for the Waveshare ESP32-S3-Touch-AMOLED-1.75 with MCUboot (sysbuild: build/mcuboot and build/app)"
+            "detail": "Build the S3 with MCUboot in build/s3"
         },
         {
             "label": "Build 1.75AMO Bench",
             "type": "shell",
-            "command": "west build -d build_bench -p auto -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app -- -DEXTRA_CONF_FILE=bench.conf",
+            "command": "scripts/build.sh s3-bench",
             "group": "build",
             "problemMatcher": ["$gcc"],
-            "detail": "Bench build (shell, SMP over the console, stack reports) in build_bench, with MCUboot"
+            "detail": "S3 with MCUboot, shell, console SMP and stack reports in build/s3-bench"
+        },
+        {
+            "label": "Build 1.75AMO Display Bench",
+            "type": "shell",
+            "command": "scripts/build.sh s3-display-bench",
+            "group": "build",
+            "problemMatcher": ["$gcc"],
+            "detail": "S3 bench with display probes in build/s3-display-bench"
         },
         {
             "label": "Build P4 LCD5",
             "type": "shell",
-            "command": "west build --build-dir ./build -p auto -b esp32p4_wifi6_touch_lcd_5/esp32p4/hpcore --sysbuild ./app -- -DOPENOCD=/home/ubuntu/zephyr/workspace/utilities/openocd-esp32/bin/openocd -DOPENOCD_DEFAULT_PATH=/home/ubuntu/zephyr/workspace/utilities/openocd-esp32/share/openocd/scripts",
-            "group": {
-                "kind": "build",
-                "isDefault": true
-            },
+            "command": "scripts/build.sh p4",
+            "group": "build",
             "problemMatcher": ["$gcc"],
-            "detail": "Build the gauge for the Waveshare ESP32-P4-WIFI6-Touch-LCD-5 with MCUboot (sysbuild)"
+            "detail": "Build the P4 with MCUboot in build/p4"
+        },
+        {
+            "label": "Flash hardware",
+            "type": "shell",
+            "command": "scripts/build.sh ${input:hardware} && west flash -d build/${input:hardware} --no-rebuild",
+            "problemMatcher": [],
+            "detail": "Build, check and flash MCUboot and the signed application"
         },
         {
             "label": "Check image sizes",
             "type": "shell",
-            "command": "scripts/check_image_sizes.py build",
+            "command": "scripts/check_image_sizes.py build/${input:hardware}",
             "options": {
                 "cwd": "${workspaceFolder}"
             },
             "group": "none",
-            "detail": "MCUboot against its boot partition and the signed application against slot0 minus the swap trailer, for the last hardware build (runs at the end of every sysbuild build)"
+            "detail": "Recheck the selected hardware profile's image sizes and partitions"
         },
         {
             "label": "Build NativeSim",
             "type": "shell",
-            "command": "west build -p auto -b native_sim ./app",
-            "group": {
-                "kind": "build",
-                "isDefault": true
-            },
+            "command": "scripts/build.sh native",
+            "group": "build",
             "problemMatcher": ["$gcc"],
             "detail": "Build the Zephyr project using native_sim POSIX board"
         },
         {
             "label": "Build QEMU Cortex A9",
             "type": "shell",
-            "command": "west build -p auto -b qemu_cortex_a9 ./app",
-            "group": {
-                "kind": "build",
-                "isDefault": true
-            },
+            "command": "scripts/build.sh qemu-a9",
+            "group": "build",
             "problemMatcher": ["$gcc"],
             "detail": "Build the Zephyr project using qemu_cortex_a9 board"
         },
@@ -68,7 +74,7 @@
             "group": "build",
             "detail": "Prepare debugserver for QEMU. Press F5",
             "type": "shell",
-			"command": "ninja debugserver -C build -v",
+            "command": "west build -d build/qemu-a9 -t debugserver",
             "args": [
             ],
             "presentation": {
@@ -86,23 +92,42 @@
         {
             "label": "Run Emulator",
             "type": "shell",
-            "command": "west build -t run",
+            "command": "west build -d build/native -t run",
             "group": "none",
-            "detail": "Run the Zephyr project using latest build"
+            "detail": "Run the native simulator"
+        },
+        {
+            "label": "Run Views Tests (incremental)",
+            "type": "shell",
+            "command": "west twister -n --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-native -T ./tests/functional/views",
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "Run Views Tests (clean)",
+            "type": "shell",
+            "command": "west twister -c --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-native -T ./tests/functional/views",
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "Run rt_core Tests (incremental)",
+            "type": "shell",
+            "command": "west twister -n --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-core-native -T modules/eerie_leap_rt_core/tests",
+            "problemMatcher": ["$gcc"]
         },
         {
             "label": "Run Tests",
             "type": "shell",
             "command": "west twister -c --disable-warnings-as-errors -j 4 -O ./twister-out -T ./tests",
             "group": "none",
-            "detail": "Run tests using twister"
+            "detail": "Clean Twister run for all gauge suites and platforms"
         },
         {
-            "label": "Clean Build",
+            "label": "Rebuild profile (pristine)",
             "type": "shell",
-            "command": "rm -rf ./build",
+            "command": "scripts/build.sh ${input:profile} --pristine",
             "group": "none",
-            "detail": "Clean up the build directory"
+            "problemMatcher": ["$gcc"],
+            "detail": "Clean and rebuild only the selected profile"
         },
         {
             "label": "Format: check",
@@ -163,6 +188,20 @@
             },
             "group": "none",
             "detail": "Lint every app source with the build/tidy compile database"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "hardware",
+            "type": "pickString",
+            "description": "Hardware profile",
+            "options": ["s3", "p4", "s3-bench", "s3-display-bench"]
+        },
+        {
+            "id": "profile",
+            "type": "pickString",
+            "description": "Profile to rebuild from scratch",
+            "options": ["s3", "p4", "s3-bench", "s3-display-bench", "native", "qemu-a9"]
         }
     ]
 }

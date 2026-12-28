@@ -9,10 +9,33 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
+# Compilers can have different timestamps on fresh runners. action-zephyr-setup also exports
+# CCACHE_IGNOREOPTIONS even with its cache disabled; unset it on builds so GCC -specs is hashed.
+env:
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: 1Gi
+
 jobs:
   twister:
+    name: twister (${{ matrix.platform }})
     # The clang-tidy 23 repository below is the one for Ubuntu 24.04 (noble).
     runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Twister probes for an SDK toolchain even on native_sim.
+          - platform: native_sim
+            toolchain: arm-zephyr-eabi
+          - platform: qemu_cortex_a9
+            toolchain: arm-zephyr-eabi
+          - platform: qemu_cortex_a53
+            toolchain: aarch64-zephyr-elf
+          - platform: qemu_riscv64
+            toolchain: riscv64-zephyr-elf
+          - platform: qemu_malta
+            toolchain: mips-zephyr-elf
 
     steps:
       - name: Checkout
@@ -31,6 +54,7 @@ jobs:
       # uses, do not resolve on the runner (libglib2.0-dev:i386 asks for an i386
       # libglib2.0-dev-bin next to the amd64 one: "held broken packages").
       - name: Install multilib toolchain
+        if: matrix.platform == 'native_sim'
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
@@ -51,17 +75,24 @@ jobs:
         uses: zephyrproject-rtos/action-zephyr-setup@v1
         with:
           app-path: rt_gauge
-          toolchains: arm-zephyr-eabi:aarch64-zephyr-elf:riscv64-zephyr-elf:mips-zephyr-elf
+          toolchains: ${{ matrix.toolchain }}
+          enable-ccache: false
+
+      - uses: ./rt_gauge/.github/actions/ccache
+        with:
+          profile: twister-${{ matrix.platform }}
 
       - name: Run tests
         working-directory: rt_gauge
-        run: west twister -c --disable-warnings-as-errors --inline-logs -O ./twister-out -T ./tests
+        run: >-
+          env -u CCACHE_IGNOREOPTIONS west twister -c --disable-warnings-as-errors --inline-logs
+          -p ${{ matrix.platform }} -O ./twister-out -T ./tests
 
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: twister-results
+          name: twister-results-${{ matrix.platform }}
           path: |
             rt_gauge/twister-out/twister.xml
             rt_gauge/twister-out/twister.json
@@ -69,6 +100,7 @@ jobs:
 
       # The same major as the one the sources are checked with; apt.llvm.org pins the major only.
       - name: Install clang-tidy 23
+        if: matrix.platform == 'native_sim'
         run: |
           sudo curl -fsSL -o /etc/apt/trusted.gpg.d/apt.llvm.org.asc https://apt.llvm.org/llvm-snapshot.gpg.key
           echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm-23.list
@@ -77,12 +109,17 @@ jobs:
 
       # The app's compile database; the test suites' are the native_sim builds of the twister run above.
       - name: Build the app for native_sim
+        if: matrix.platform == 'native_sim'
         working-directory: rt_gauge
-        run: west build -p always -b native_sim ./app -d build/tidy -o=-j4
+        run: env -u CCACHE_IGNOREOPTIONS west build -p always -b native_sim ./app -d build/tidy -o=-j4
+
+      - name: Compiler cache statistics
+        if: always()
+        run: env -u CCACHE_IGNOREOPTIONS ccache -s
 
       # Any warning in a source the pull request changed fails the job.
       - name: Lint changed sources
-        if: github.event_name == 'pull_request'
+        if: matrix.platform == 'native_sim' && github.event_name == 'pull_request'
         working-directory: rt_gauge
         run: |
           set -o pipefail
@@ -90,14 +127,14 @@ jobs:
 
       # Every source is clean: any warning fails the job.
       - name: Lint all sources
-        if: github.event_name != 'pull_request'
+        if: matrix.platform == 'native_sim' && github.event_name != 'pull_request'
         working-directory: rt_gauge
         run: |
           set -o pipefail
           scripts/tidy.sh -p build/tidy -p twister-out/native_sim_native 2>&1 | tee tidy-report.txt
 
       - name: Upload lint report
-        if: always()
+        if: always() && matrix.platform == 'native_sim'
         uses: actions/upload-artifact@v7
         with:
           name: tidy-report
@@ -136,6 +173,11 @@ jobs:
         with:
           app-path: rt_gauge
           toolchains: xtensa-espressif_esp32s3_zephyr-elf:riscv64-zephyr-elf
+          enable-ccache: false
+
+      - uses: ./rt_gauge/.github/actions/ccache
+        with:
+          profile: sysbuild-${{ matrix.board }}
 
       # imgtool's requirements (MCUboot signs the application with it), and protoc for the P4's
       # esp-hosted-mcu transport (nanopb).
@@ -150,4 +192,8 @@ jobs:
 
       - name: Build ${{ matrix.board }}
         working-directory: rt_gauge
-        run: west build -p always -b ${{ matrix.board }} --sysbuild ./app -d build -o=-j4
+        run: env -u CCACHE_IGNOREOPTIONS west build -p always -b ${{ matrix.board }} --sysbuild ./app -d build -o=-j4
+
+      - name: Compiler cache statistics
+        if: always()
+        run: env -u CCACHE_IGNOREOPTIONS ccache -s
