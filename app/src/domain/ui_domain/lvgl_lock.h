@@ -27,6 +27,7 @@ public:
 
     void Lock();
     void Unlock();
+    [[nodiscard]] bool IsHeldByCurrentThread() const;
 };
 
 class ScopedLvglLock {

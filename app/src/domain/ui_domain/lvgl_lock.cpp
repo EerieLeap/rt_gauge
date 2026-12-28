@@ -21,4 +21,8 @@ void LvglLock::Unlock() {
     k_mutex_unlock(&lock_);
 }
 
+bool LvglLock::IsHeldByCurrentThread() const {
+    return lock_.owner == k_current_get();
+}
+
 } // namespace eerie_leap::domain::ui_domain

@@ -46,3 +46,10 @@ endif()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+# ztest aborts a test that fails or skips, so an LVGL lock it held would stay held and hang the rest of the suite.
+# Suites whose tests hold the lock call this after find_package(Zephyr) to release it first.
+function(rt_gauge_test_release_lvgl_lock_on_abort)
+    target_sources(app PRIVATE ${RT_GAUGE_DIR}/tests/common/lvgl_lock_on_abort.cpp)
+    zephyr_link_libraries(-Wl,--wrap=ztest_test_fail -Wl,--wrap=ztest_test_skip)
+endfunction()

@@ -76,3 +76,5 @@ target_sources(app PRIVATE
   ${APP_SRC_VIEWS}
   ${TEST_SOURCES}
 )
+
+rt_gauge_test_release_lvgl_lock_on_abort()
