@@ -2,9 +2,13 @@
 
 #include <memory>
 
-#include "subsys/assets/assets_manager.h"
+namespace eerie_leap::subsys::assets {
+class AssetsManager;
+} // namespace eerie_leap::subsys::assets
 
-#include "domain/ui_domain/services/navigation_service.h"
+namespace eerie_leap::domain::ui_domain::services {
+class NavigationService;
+} // namespace eerie_leap::domain::ui_domain::services
 
 namespace eerie_leap::views::utilities {
 class FontCache;

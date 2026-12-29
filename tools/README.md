@@ -648,12 +648,11 @@ triggers:
 development aid that is not for a shipped build:
 
 ```shell
-west build -d build_bench -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app -- -DEXTRA_CONF_FILE=bench.conf
+scripts/build.sh s3-bench
 ```
 
-`EXTRA_CONF_FILE` stays in the CMake cache: build the bench image in a directory of its own, or leave it
-with `-p always`, so a later build of the same directory is not a bench build by accident. The signed image
-of such a build is `build_bench/app/zephyr/zephyr.signed.bin`. A bench unit can take it over the console
+`EXTRA_CONF_FILE` stays in the CMake cache, so the script uses `build/s3-bench` rather than `build/s3`.
+The signed image is `build/s3-bench/app/zephyr/zephyr.signed.bin`. A bench unit can take it over the console
 (`--serial PORT image update ...`), which is how the revert path is tested without a radio or a bus.
 
 | Setting | Why |

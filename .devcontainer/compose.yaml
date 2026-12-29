@@ -8,9 +8,13 @@ services:
     volumes:
       - /dev:/dev:rw,rslave
       - ..:/home/ubuntu/zephyr/workspace/project:cached
+      - ccache:/home/ubuntu/.cache/ccache
       - ${HOME}/.Xauthority:/home/ubuntu/.Xauthority:ro
     ports:
       - "5900:5900"
     command: sleep infinity
     privileged: true
     pid: host
+
+volumes:
+  ccache:

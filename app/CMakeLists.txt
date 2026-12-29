@@ -104,8 +104,8 @@ project(eerie_leap_round_gauge)
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/lvgl_vector.cmake)
 
-# LVGL (with the ThorVG sources lvgl_vector.cmake adds to the same target) at -O2; the rest keeps the
-# board's -Og. An interface library places the flag after the global -Og, a plain target option would lose.
+# LVGL and ThorVG at -O2, except for the S3 console bench's Lottie override in lvgl_vector.cmake.
+# An interface library places the flag after the global -Og, a plain target option would lose.
 if(TARGET modules__lvgl)
     add_library(gauge_speed_opts INTERFACE)
     target_compile_options(gauge_speed_opts INTERFACE -O2)

@@ -1,0 +1,32 @@
+name: Set up the gauge compiler cache
+description: Install the dev container's ccache and restore compiler entries for one Zephyr profile.
+inputs:
+  profile:
+    description: Build type and target platform
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install pinned ccache
+      id: install
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+      run: |
+        bin="$RUNNER_TEMP/ccache-bin"
+        "$GITHUB_ACTION_PATH/../../../scripts/install_ccache.sh" "$bin"
+        echo "$bin" >> "$GITHUB_PATH"
+        echo "CCACHE_DIR=$RUNNER_TEMP/compiler-cache" >> "$GITHUB_ENV"
+        version=$("$bin/ccache" --version | awk 'NR == 1 {print $3}')
+        echo "prefix=ccache-$version-$RUNNER_OS-$RUNNER_ARCH-$PROFILE-gcc-$(gcc -dumpfullversion)-sdk-${SDK_VERSION:?}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore compiler entries
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.temp }}/compiler-cache
+        key: ${{ steps.install.outputs.prefix }}-${{ github.sha }}
+        restore-keys: ${{ steps.install.outputs.prefix }}-
+
+    - name: Start per-job cache statistics
+      shell: bash
+      run: env -u CCACHE_IGNOREOPTIONS ccache --zero-stats

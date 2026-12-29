@@ -11,8 +11,11 @@
 
 #include <lvgl.h>
 
-#include "subsys/assets/assets_manager.h"
 #include "views/utilities/lvgl_font.h"
+
+namespace eerie_leap::subsys::assets {
+class AssetsManager;
+} // namespace eerie_leap::subsys::assets
 
 namespace eerie_leap::views::utilities {
 

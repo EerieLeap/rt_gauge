@@ -4,6 +4,7 @@
 #include <zephyr/logging/log.h>
 
 #include "domain/ui_domain/models/widget_property.h"
+#include "domain/ui_domain/services/navigation_service.h"
 
 #include "views/widgets/text_font.h"
 

@@ -154,9 +154,9 @@ west twister -c --disable-warnings-as-errors -j 4 -p native_sim \
   -T ./tests/functional/views -T ./tests/functional/controllers
 west twister -c --disable-warnings-as-errors -j 4 -p qemu_cortex_a9 \
   -O ./twister-out-shapes-qemu -T ./tests/functional/views
-west build -b native_sim -d build-shapes-native ./app
-west build -b esp32p4_wifi6_touch_lcd_5/esp32p4/hpcore -d build-shapes-p4 ./app
-west build -b esp32s3_touch_amoled_1_75/esp32s3/procpu -d build-shapes-s3 ./app
+scripts/build.sh native
+scripts/build.sh p4
+scripts/build.sh s3
 ```
 
 The view tests cover rasterized geometry, transparent outlines, tile boundaries,

@@ -114,8 +114,12 @@ and it replaces the stock `partitions_0x0_amp_16M` table completely (no APP CPU 
   page's (`app/zephyr/zephyr.map`), not only the margin. On 2026-11-10 the production image had 43,712 B of text slack,
   9,532 B of rodata slack and a margin of 114,352 B. On 2026-11-11 the CAN monitor's code no longer fit and the SPIRAM
   heap gave up 64 KB (2.25 MB before): 56,832 B of text slack, 59,980 B of rodata slack and a margin of 48,816 B.
-  With Zephyr 4.5.99 the production and bench builds still fit the same heap. The display bench crosses another text
-  page, so `app/display_bench.conf` alone reduces the heap by 64 KiB to 2.125 MiB.
+  With Zephyr `475e3623431` the console bench crossed a text page and exceeded PSRAM by 16,720 B.
+  `app/bench.conf` enables `EERIE_LEAP_BENCH_COMPACT_LOTTIE` to compile only ThorVG's `tvgLottie*.cpp`
+  at `-Os` on the S3. This keeps the same heap as production. The display bench keeps the production `-O2`
+  code and already budgets that extra text page by reducing its heap by 64 KiB to 2.125 MiB.
+  The optional `-fast-link` profiles group flash text and literals, not IRAM. Compare the maps for both
+  layouts before relying on the slack: `_image_irom_size` and `_image_drom_size` round up separately.
   `scripts/check_image_sizes.py` fails the build when the PSRAM runs out, so check its PSRAM line after adding code or
   buffers.
 - Keep `LV_DRAW_BUF_ALIGN` at its default: LVGL rounds draw-buffer sizes up to it, a 466x466 RGB565 frame (434,312 B)

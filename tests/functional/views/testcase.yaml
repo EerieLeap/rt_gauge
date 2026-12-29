@@ -14,26 +14,17 @@ tests:
   functional.views: {}
   # A build without the built-in fonts: the unit lists none and spends no flash on them.
   functional.views.no_builtin_fonts:
-    extra_configs:
-      - CONFIG_EERIE_LEAP_UI_BUILTIN_FONTS=n
+    extra_conf_files:
+      - conf/no_builtin_fonts.conf
   # LVGL renders big-endian RGB565, the S3 AMOLED's format.
   functional.views.rgb565_swapped:
-    extra_configs:
-      - CONFIG_LV_COLOR_FORMAT_RGB565_SWAPPED=y
-      # The gauge's blend hook (lvgl_hooks/), which the S3 board turns on.
-      - CONFIG_LV_DRAW_SW_ASM_CUSTOM=y
-      - CONFIG_LV_DRAW_SW_ASM_CUSTOM_INCLUDE="lvgl_hooks/gauge_draw_sw.h"
-      - CONFIG_GAUGE_ROUND_PANEL_CLIP=y
+    extra_conf_files:
+      - conf/rgb565_swapped.conf
   # LZ4 image files at the 8-bit depth (L8, AL88), and at the S3 AMOLED's 16-bit depth.
   functional.views.lz4:
-    extra_configs:
-      - CONFIG_EERIE_LEAP_UI_IMAGE_LZ4=y
-      - CONFIG_LV_COLOR_FORMAT_L8=y
+    extra_conf_files:
+      - conf/lz4.conf
   functional.views.rgb565_swapped.lz4:
-    extra_configs:
-      - CONFIG_EERIE_LEAP_UI_IMAGE_LZ4=y
-      - CONFIG_LV_COLOR_FORMAT_RGB565_SWAPPED=y
-      # The gauge's blend hook (lvgl_hooks/), which the S3 board turns on.
-      - CONFIG_LV_DRAW_SW_ASM_CUSTOM=y
-      - CONFIG_LV_DRAW_SW_ASM_CUSTOM_INCLUDE="lvgl_hooks/gauge_draw_sw.h"
-      - CONFIG_GAUGE_ROUND_PANEL_CLIP=y
+    extra_conf_files:
+      - conf/rgb565_swapped.conf
+      - conf/image_lz4.conf

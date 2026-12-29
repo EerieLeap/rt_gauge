@@ -23,14 +23,14 @@ Run the executable from the directory you want the trace file written to
 (it defaults to `channel0_0` in the current working directory):
 
 ```bash
-./build/zephyr/zephyr.exe
+./build/native/zephyr/zephyr.exe
 ```
 
 Let it run, then stop it with `Ctrl-C`. Optionally choose a different
 output path/name instead of the default:
 
 ```bash
-./build/zephyr/zephyr.exe --trace-file=my_trace/channel0_0
+./build/native/zephyr/zephyr.exe --trace-file=my_trace/channel0_0
 ```
 
 ## Decoding

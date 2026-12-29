@@ -11,6 +11,7 @@
 #include <lvgl.h>
 
 #include "subsys/assets/asset_kind.h"
+#include "subsys/assets/asset_store.h"
 
 #include "image_file.h"
 

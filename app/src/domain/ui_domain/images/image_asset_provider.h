@@ -3,7 +3,6 @@
 #include <memory>
 
 #include "subsys/assets/asset_provider.h"
-#include "subsys/assets/asset_store.h"
 
 namespace eerie_leap::domain::ui_domain::images {
 

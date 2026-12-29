@@ -4,7 +4,8 @@ This project is the firmware implementation for a round gauge display device, de
 
 ## Getting Started
 
-Development environment is based on [Docker](https://www.docker.com/). Use `example.docker-compose.yml` as an example. Rename to `docker-compose.yml` to use it.
+Development uses [Docker](https://www.docker.com/). Copy `example.docker-compose.yml` to `docker-compose.yml`
+or open the VS Code dev container. For an existing Compose setup, merge the `ccache` volume and rebuild the image.
 
 ### Hardware Access From Container
 
@@ -28,13 +29,101 @@ initialized, run `tools/update_zephyr.sh` from the repository root. It removes t
 its modules and the Espressif blobs, then reapplies the patches. Use `tools/update_zephyr.sh --check` to check the
 patches without updating.
 
-For VS Code build setup examples, refer to `.vscode_example/tasks.json`. Alternatively, you can build the application using the following command:
+#### Incremental builds
+
+Run [scripts/build.sh](scripts/build.sh) from the repository root. It configures each profile once,
+then reuses that directory without passing the OpenOCD paths or extra CMake arguments again.
+Those arguments force reconfiguration even if nothing changed.
 
 ```shell
-west build -b $BOARD app
+scripts/build.sh s3                 # build/s3, MCUboot + signed S3 application
+scripts/build.sh p4                 # build/p4, MCUboot + signed P4 application
+scripts/build.sh native             # build/native
+scripts/build.sh qemu-a9            # build/qemu-a9
+scripts/build.sh s3-bench           # build/s3-bench, console SMP and shell
+scripts/build.sh s3-display-bench   # build/s3-display-bench, also ui_bench
+scripts/build.sh s3 --pristine      # reconfigure and rebuild only this profile
 ```
 
-where `$BOARD` is the target board.
+Keep `build/tidy` for lint. Never clean or configure `build` itself: it is now the parent of all
+profiles. If migrating from a single `build` tree, retire that tree before creating the profiles.
+Use `--pristine` on the affected profile after changing toolchains, cache launchers or configuration
+arguments. After initial setup `west build -d build/s3` is enough. A compile-only shortcut is
+`ninja -C build/s3/app app`; this builds the app archive, **not** all of rt_core or a flashable image.
+
+For VS Code, copy the [example tasks](.vscode_example/tasks.json) and [launch configurations](.vscode_example/launch.json)
+into `.vscode` on first use. For existing files, compare with `code --diff .vscode/tasks.json .vscode_example/tasks.json`
+and the equivalent for `launch.json`. Merge the build tasks, `inputs`, task references and executable paths;
+keep personal settings. Replace any legacy hardware task missing `--sysbuild` before flashing.
+
+#### Faster ESP32-S3 links (patched Xtensa ld)
+
+The SDK's Xtensa ld spends most of an S3 build placing literals, with an algorithm quadratic in the
+number of input sections: about 45 s for each of the two link passes. [scripts/install_xtensa_ld.sh](scripts/install_xtensa_ld.sh)
+builds the SDK's own binutils (the pinned commit and ESP32-S3 core of the installed SDK) with the
+[linear literal placement](scripts/patches/binutils/0001-ld-xtensa-make-literal-placement-linear.patch) of
+[espressif/binutils-gdb#5](https://github.com/espressif/binutils-gdb/pull/5) (not merged yet), outside the SDK. Its
+output is **byte-identical**: same ELF files and maps, for both passes. A one-file S3 rebuild took 19 s instead of
+101 s locally, a warm-cache pristine one 42 s instead of 123 s (SDK 1.0.1).
+
+The dev container installs it and sets `GAUGE_XTENSA_LD_DIR`, so its S3 builds use it; configuration prints
+`Linking with the patched Xtensa ld`. Elsewhere (needs `bison`, `flex`, `gcc`, `make` and `git`, about a minute),
+export the variable in your shell profile, since every CMake run reads it:
+
+```shell
+scripts/install_xtensa_ld.sh            # prints GAUGE_XTENSA_LD_DIR=<dir>
+export GAUGE_XTENSA_LD_DIR=<dir>
+scripts/build.sh s3 --pristine          # the variable is read when CMake configures
+scripts/verify_xtensa_ld.py build/s3    # relinks with the other ld and compares
+```
+
+Only the S3 application uses it (GCC takes `ld.bfd` from `-B<dir>`); MCUboot, the P4 and the simulators keep their
+linkers. A build whose SDK does not match the installed ld warns and uses the SDK's; `-Dapp_GAUGE_XTENSA_LD_DIR=`
+turns it off for one build directory. CI and releases link with the SDK's ld, and CI's S3 job relinks its build with
+the patched one and fails unless both passes are byte-identical. A new SDK needs its binutils commit and overlay
+checksums in the installer, and the patch rebased if it no longer applies.
+
+#### Experimental ESP32-S3 fast link
+
+For shorter edit/build cycles, append `-fast-link` to an S3 profile or choose **Build S3 (experimental fast link)**
+in VS Code. These builds have their own directories and are **not hardware-qualified**.
+
+```shell
+scripts/build.sh s3-fast-link
+scripts/build.sh s3-bench-fast-link
+scripts/build.sh s3-display-bench-fast-link
+```
+
+The first build passes `-Dapp_GAUGE_S3_FAST_LINK=ON` to sysbuild. The [linker helper](cmake/s3_fast_link.cmake)
+groups flash code and literals by archive in a build-local copy of Zephyr's S3 application template.
+This reduces Xtensa ld's placement work in both link passes. A one-file rebuild took 51 s instead of
+101 s locally with the SDK's ld, and 16.5 s instead of 19 s with the patched one (median of three, SDK 1.0.1).
+Code addresses change; use the ELF from the matching profile.
+MCUboot, signing and partition checks are unchanged. The regular profiles and releases keep the stock layout.
+To switch back, use the original profile without `-fast-link`.
+
+After a Zephyr update, rebuild the fast profile. Configuration stops if the expected insertion point has
+changed. Do not edit the SDK or generated linker scripts to work around that check.
+
+#### Compiler cache
+
+The Docker image and test CI use the same [verified ccache release](scripts/install_ccache.sh).
+Both Compose examples persist the 20 GiB local cache across container rebuilds. Outside Docker,
+install into a directory on `PATH` before the distro binary, for example in the active west virtualenv:
+
+```shell
+scripts/install_ccache.sh "${VIRTUAL_ENV:?Activate the west virtualenv first}/bin"
+export CCACHE_MAXSIZE=20Gi
+ccache --version
+scripts/build.sh native --pristine
+ccache -s
+```
+
+Zephyr selects the launcher automatically. Look for `Found Ccache` with a suitable version, not just
+Picolibc's `Using ccache`. Zephyr requires 4.12 or newer for GCC `-specs`; do not ignore those options.
+Repeat the pristine build to check **hits**;
+a no-change incremental build should not invoke the compiler at all. The cache does not skip linking.
+CI keeps clean build trees and restores only compiler entries by platform, profile and toolchain.
 
 Currently, the following boards are supported:
 
@@ -50,25 +139,29 @@ Currently, the following boards are supported:
 two image slots, the application is linked for the first and signed, and only MCUboot starts it. A plain `west build` of
 a SoC board (without `--sysbuild`) builds an ESP simple-boot image instead, linked for and flashed at 0x0: it boots, but it
 overwrites MCUboot and ignores the slot layout, so no update can follow. To get MCUboot back, flash a sysbuild build with
-`west flash --erase` (see below). A sysbuild directory holds the two images in `mcuboot/` and `app/`
-(the application's ELF is `build/app/zephyr/zephyr.elf`, the signed image `build/app/zephyr/zephyr.signed.bin`).
+`west flash -d build/s3 --erase` (substitute `build/p4` for the P4; see below). A sysbuild directory holds
+the two images in `mcuboot/` and `app/` (e.g. `build/s3/app/zephyr/zephyr.elf` and `build/s3/app/zephyr/zephyr.signed.bin`).
 Simulated boards build without it (sysbuild on them builds only the application, since only the Waveshare boards select
 MCUboot), so do not make `--sysbuild` a default with `west config build.sysbuild true`.
 
 ```shell
-west build -p auto -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app
-west build -p auto -b esp32p4_wifi6_touch_lcd_5/esp32p4/hpcore --sysbuild ./app
+west build -d build/s3 -p auto -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app
+west build -d build/p4 -p auto -b esp32p4_wifi6_touch_lcd_5/esp32p4/hpcore --sysbuild ./app
 ```
 
 The bench build (shell, SMP over the console, stack reports; see [tools/README.md](tools/README.md)) adds `app/bench.conf`
 to the application image only:
 
 ```shell
-west build -d build_bench -p always -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app -- -DEXTRA_CONF_FILE=bench.conf
+west build -d build/s3-bench -p auto -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app -- -DEXTRA_CONF_FILE=bench.conf
+west build -d build/s3-display-bench -p auto -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app -- '-DEXTRA_CONF_FILE=bench.conf;display_bench.conf'
 ```
 
 (`-Dapp_EXTRA_CONF_FILE=bench.conf` addresses the application image by name and does the same. Do not give MCUboot a
 `-Dmcuboot_EXTRA_CONF_FILE`: it replaces `app/sysbuild/mcuboot.conf`.)
+
+On S3 the console bench builds ThorVG's Lottie sources at `-Os` to keep the existing heaps and features.
+Use the display bench for performance comparisons: it retains production's `-O2` for Lottie.
 
 #### Flash layout, signing and size checks
 
@@ -81,7 +174,7 @@ MSPI, input and the other board drivers that MCUboot does not need, which it mus
 
 Every sysbuild build ends with `scripts/check_image_sizes.py`, which fails the build when MCUboot outgrows its boot
 partition or the signed application outgrows `slot0` minus the swap trailer, and prints both margins. It also compares
-the two images' partition tables. Run it by hand on a build directory with `scripts/check_image_sizes.py build`.
+the two images' partition tables. Run it by hand with e.g. `scripts/check_image_sizes.py build/s3`.
 
 Images are signed with the development key, `modules/eerie_leap_rt_core/keys/dev-ec-p256.pem`. It is public and protects
 nothing: it only keeps a bench unit from accepting images that were not built for this project. Release images are built
@@ -95,7 +188,9 @@ pass an absolute path, quoted because it is a Kconfig string: `-- '-DSB_CONFIG_B
 Running and debugging in a simulator can be more convenient and time-efficient. To run the compiled application in a simulator, use:
 
 ```shell
-west build -t run
+west build -d build/native -t run
+# Or, for QEMU:
+west build -d build/qemu-a9 -t run
 ```
 
 For VS Code debugging setup examples, refer to `.vscode_example/launch.json`.
@@ -105,7 +200,7 @@ For VS Code debugging setup examples, refer to `.vscode_example/launch.json`.
 Once the application is built, flash it to the target board with:
 
 ```shell
-west flash
+west flash -d build/s3   # or build/p4, build/s3-bench or build/s3-display-bench
 ```
 
 For a sysbuild directory this writes MCUboot and then the application into `slot0` (`--domain mcuboot` or `--domain app`
@@ -134,7 +229,7 @@ afterwards. Updates after that go over the air.
    first image, and then MCUboot and the application are written:
 
    ```shell
-   west flash --erase
+   west flash -d build/s3 --erase   # use the directory for the connected board
    ```
 
    The erase also removes the BLE bonds, so the configurator app pairs again.
@@ -153,7 +248,7 @@ afterwards. Updates after that go over the air.
 
 **Build:**  
 ```shell
-west build -p auto -b native_sim ./app
+west build -d build/native -p auto -b native_sim ./app
 ```
 
 </details>
@@ -168,7 +263,8 @@ west build -p auto -b native_sim ./app
 
 **Build:**  
 ```shell
-west build -p auto -b qemu_cortex_a9 ./app
+west build -d build/qemu-a9 -p auto -b qemu_cortex_a9 ./app
+west build -d build/qemu-a9 -t debugserver
 ```
 
 </details>
@@ -183,19 +279,19 @@ west build -p auto -b qemu_cortex_a9 ./app
 
 **Build:**  
 ```shell
-west build -p auto -b esp32s3_touch_amoled_1_75/esp32s3/procpu --sysbuild ./app
+scripts/build.sh s3
 ```
 
 **Serial Monitor:**  
 ```shell
-west espressif monitor
+(cd build/s3 && west espressif monitor)
 ```
 
 **Debugging**
 
 Debugging works to some extent <a href="https://github.com/Marus/cortex-debug">Cortex-Debug</a> extension for <a href="https://marketplace.visualstudio.com/items?itemName=marus25.cortex-debug">VS Code</a> can be used for that purpose, config example set up for Docker container can be found in [.vscode_example/launch.json](.vscode_example/launch.json).
 
-For manual GDB run use ether `west debug` or run OpenOCD in one terminal:
+For manual GDB use `west debug -d build/s3 --domain app` or run OpenOCD in one terminal:
 ```shell
 /home/ubuntu/zephyr/workspace/utilities/openocd-esp32/bin/openocd \
 -f /home/ubuntu/zephyr/workspace/utilities/openocd-esp32/share/openocd/scripts/board/esp32s3-builtin.cfg \
@@ -208,9 +304,9 @@ For manual GDB run use ether `west debug` or run OpenOCD in one terminal:
 
 And GDB in another:
 ```shell
-/home/ubuntu/zephyr-sdk-0.17.4/xtensa-espressif_esp32s3_zephyr-elf/bin/xtensa-espressif_esp32s3_zephyr-elf-gdb \
+/home/ubuntu/zephyr-sdk-1.0.1/gnu/xtensa-espressif_esp32s3_zephyr-elf/bin/xtensa-espressif_esp32s3_zephyr-elf-gdb \
 -ex 'target extended-remote :3333' \
--ex 'symbol-file build/app/zephyr/zephyr.elf' \
+-ex 'symbol-file build/s3/app/zephyr/zephyr.elf' \
 -ex 'mon reset halt'   -ex 'maintenance flush register-cache' \
 -ex 'break main' \
 -ex 'continue'
@@ -227,17 +323,33 @@ And GDB in another:
 
 **Build:**  
 ```shell
-west build -p auto -b esp32p4_wifi6_touch_lcd_5/esp32p4/hpcore --sysbuild ./app
+scripts/build.sh p4
 ```
 
 **Serial Monitor:**  
 ```shell
-west espressif monitor
+(cd build/p4 && west espressif monitor)
 ```
 
 </details>
 
 ## Development
+
+### Tests
+
+`--aggressive-no-clean` keeps Twister's output and runs only Ninja in each build directory **before running the
+tests**; Ninja re-runs CMake itself when a CMake file or Kconfig fragment changes. Twister's own CMake arguments are
+not re-applied, so after changing a `testcase.yaml`, the toolchain or the configuration, run once with `-c` to start
+clean. Use distinct directories for the gauge and rt_core. CI still uses `-c`.
+
+A scenario's Kconfig goes in a fragment under its suite's `conf/`, listed in `extra_conf_files`, not in
+`extra_configs`: Twister rewrites the `extra_configs` file before every build, which makes every rerun re-run CMake.
+
+```shell
+west twister --aggressive-no-clean --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-native -T ./tests/functional/views
+west twister --aggressive-no-clean --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-core-native -T modules/eerie_leap_rt_core/tests
+west twister -c --disable-warnings-as-errors -j 4 -O twister-out -T ./tests
+```
 
 ### Widget Appearance
 
