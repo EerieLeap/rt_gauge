@@ -298,7 +298,7 @@ ZTEST(widget_alpha, test_chart_pixels_compose_series_alpha_once_and_preserve_his
         configuration->properties[WidgetPropertyType::CHART_TYPE] = static_cast<int>(type);
         configuration->properties[WidgetPropertyType::CHART_POINT_COUNT] = 4;
         Scene scene(configuration);
-        // The chart sits in a viewport and has one point more than it shows.
+        // The chart sits in a viewport with spare history to its left.
         auto* viewport = scene.Inner();
         auto* chart = lv_obj_get_child(viewport, 0);
         auto* series = lv_chart_get_series_next(chart, nullptr);

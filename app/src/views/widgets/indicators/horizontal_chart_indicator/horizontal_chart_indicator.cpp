@@ -53,8 +53,7 @@ int HorizontalChartIndicator::DoRender() {
     // A rebuild starts an empty chart: nothing to scroll or to measure an interval from.
     lv_anim_delete(this, ScrollCallback);
     translate_px_ = 0;
-    has_last_point_ = false;
-    has_interval_ = false;
+    scroll_.Reset();
     line_mask_.Reset();
 
     auto* viewport = Create(content_frame_->GetObject(), chart_type_);
@@ -109,7 +108,7 @@ lv_obj_t* HorizontalChartIndicator::Create(lv_obj_t* parent, HorizontalChartIndi
     if(chart_type == LV_CHART_TYPE_NONE)
         throw std::runtime_error("Invalid chart type");
 
-    // The viewport clips the chart, which is wider than the box by the point hidden on its left.
+    // The viewport clips the spare history on the left.
     viewport_ = lv_obj_create(parent);
     lv_obj_remove_style_all(viewport_);
     lv_obj_set_size(viewport_, lv_pct(100), lv_pct(100));
@@ -141,7 +140,7 @@ lv_obj_t* HorizontalChartIndicator::Create(lv_obj_t* parent, HorizontalChartIndi
     // Values sit on the fixed scale of IndicatorBase, so the chart moves in sub-unit steps whatever the range is.
     lv_chart_set_range(lv_chart_, LV_CHART_AXIS_PRIMARY_Y, 0, LVGL_VALUE_SCALE);
 
-    lv_chart_set_point_count(lv_chart_, static_cast<uint32_t>(PointCount() + 1));
+    lv_chart_set_point_count(lv_chart_, static_cast<uint32_t>(PointCount() + ChartScrollController::HIDDEN_POINTS));
     auto* ser = lv_chart_add_series(lv_chart_, lv_color_hex(0x000000), LV_CHART_AXIS_PRIMARY_Y);
     lv_chart_set_series_color(lv_chart_, ser, lv_color_hex(0x3D3D3D));
 
@@ -153,7 +152,7 @@ lv_obj_t* HorizontalChartIndicator::Create(lv_obj_t* parent, HorizontalChartIndi
 bool HorizontalChartIndicator::BuildLineMask(lv_chart_series_t* series) {
     const int32_t width = lv_obj_get_content_width(lv_chart_);
     const int32_t height = lv_obj_get_content_height(lv_chart_);
-    // Work in plot coordinates, including the hidden sample. SHIFT stores the oldest point at start.
+    // Work in plot coordinates, including hidden history. SHIFT stores the oldest point at start.
     const auto count = lv_chart_get_point_count(lv_chart_);
     const auto start = lv_chart_get_x_start_point(lv_chart_, series);
     const auto* values = lv_chart_get_series_y_array(lv_chart_, series);
@@ -195,8 +194,8 @@ void HorizontalChartIndicator::DrawLine(lv_event_t* event) {
         lv_event_stop_processing(event);
 }
 
-// At rest the visible part of the chart is exactly a chart of N points over the box. The chart has one point more,
-// to the left of the box, and is that much wider; a new point shifts the others by one step.
+// A second hidden slot lets an early sample shift the ring immediately without
+// losing the left edge of an unfinished scroll.
 void HorizontalChartIndicator::UpdateGeometry() {
     if(viewport_ == nullptr || lv_chart_ == nullptr)
         return;
@@ -206,18 +205,23 @@ void HorizontalChartIndicator::UpdateGeometry() {
 
     const int32_t count = PointCount();
     const int32_t width = lv_obj_get_content_width(viewport_);
-    const bool is_line = chart_type_ == HorizontalChartIndicatorType::Line;
-    // A line's points sit on the box's edges, so the hidden one is a gap away; a bar's are slots of an equal width.
-    const int32_t slots = is_line ? std::max(count - 1, 1) : count;
-    const int32_t extra = std::lround(static_cast<float>(width) / static_cast<float>(slots));
-    const int32_t chart_width = width + extra;
-
-    lv_obj_set_width(lv_chart_, chart_width);
-    lv_obj_set_pos(lv_chart_, -extra, 0);
-    step_px_ = static_cast<float>(chart_width) / static_cast<float>(is_line ? count : count + 1);
+    constexpr int32_t HIDDEN = ChartScrollController::HIDDEN_POINTS;
+    if(chart_type_ == HorizontalChartIndicatorType::Line) {
+        // Line samples lie on the two edges; the plot spans one fewer gap than it has points.
+        extra_px_ = std::lround(static_cast<float>(width) * HIDDEN / static_cast<float>(std::max(count - 1, 1)));
+        step_px_ = static_cast<float>(width + extra_px_) / static_cast<float>(count + HIDDEN - 1);
+    } else {
+        // Match the fixed integer pitch of LVGL's bar renderer, including the gap after the last bar.
+        const int32_t pitch = (width + lv_obj_get_style_pad_column(lv_chart_, LV_PART_MAIN)) / count;
+        extra_px_ = HIDDEN * pitch;
+        step_px_ = static_cast<float>(pitch);
+    }
+    lv_obj_set_width(lv_chart_, width + extra_px_);
+    lv_obj_set_pos(lv_chart_, -extra_px_, 0);
 }
 
 void HorizontalChartIndicator::SetTranslate(int32_t pixels) {
+    pixels = std::min(pixels, extra_px_);
     if(pixels == translate_px_ || lv_chart_ == nullptr)
         return;
 
@@ -227,28 +231,33 @@ void HorizontalChartIndicator::SetTranslate(int32_t pixels) {
 
 void HorizontalChartIndicator::CompleteScroll() {
     lv_anim_delete(this, ScrollCallback);
+    scroll_.Reset();
     SetTranslate(0);
 }
 
-void HorizontalChartIndicator::StartScroll(uint32_t duration_ms) {
-    const auto step = static_cast<int32_t>(std::lround(step_px_));
-    if(step <= 0)
+void HorizontalChartIndicator::EnsureScrollClock() {
+    if(lv_anim_get(this, ScrollCallback) != nullptr)
         return;
 
-    // The shift moved every point one step left: translate back so they stay where they were drawn, then slide.
-    SetTranslate(step);
-
+    // Use LVGL's animation timer only as a frame clock. Position comes from elapsed
+    // time, not the animation's phase, so a new sample never restarts a moving plot.
     lv_anim_t anim;
     lv_anim_init(&anim);
     lv_anim_set_var(&anim, this);
+    lv_anim_set_early_apply(&anim, false);
+    lv_anim_set_repeat_count(&anim, LV_ANIM_REPEAT_INFINITE);
     lv_anim_set_exec_cb(&anim, ScrollCallback);
-    lv_anim_set_values(&anim, step, 0);
-    lv_anim_set_duration(&anim, duration_ms);
-    lv_anim_set_path_cb(&anim, lv_anim_path_linear);
-    lv_anim_start(&anim);
+    lv_anim_set_duration(&anim, 1000);
+    lv_anim_set_path_cb(&anim, [](const lv_anim_t*) {
+        return static_cast<int32_t>(lv_tick_get());
+    });
+    if(lv_anim_start(&anim) == nullptr) {
+        LOG_WRN("Chart %u could not start its scroll clock, showing the latest reading.", id_);
+        CompleteScroll();
+    }
 }
 
-void HorizontalChartIndicator::ScrollCallback(void* obj, int32_t pixels) {
+void HorizontalChartIndicator::ScrollCallback(void* obj, int32_t tick) {
     ScopedLvglLock lvgl_guard;
     auto* chart = static_cast<HorizontalChartIndicator*>(obj);
     if(!chart->IsAnimationEligible()) {
@@ -256,7 +265,10 @@ void HorizontalChartIndicator::ScrollCallback(void* obj, int32_t pixels) {
         return;
     }
 
-    chart->SetTranslate(pixels);
+    chart->scroll_.Advance(static_cast<uint32_t>(tick));
+    chart->SetTranslate(chart->scroll_.Translation(chart->step_px_));
+    if(!chart->scroll_.Moving())
+        lv_anim_delete(chart, ScrollCallback);
 }
 
 void HorizontalChartIndicator::ViewportCallback(lv_event_t* event) {
@@ -276,15 +288,6 @@ void HorizontalChartIndicator::ViewportCallback(lv_event_t* event) {
     chart->lv_chart_ = nullptr;
 }
 
-// The first interval is taken as is, the next ones move the estimate a quarter of the way.
-uint32_t HorizontalChartIndicator::UpdateInterval(uint32_t elapsed_ms) {
-    interval_ms_ = has_interval_ ? (3 * interval_ms_ + elapsed_ms) / 4 : elapsed_ms;
-    interval_ms_ = std::clamp<uint32_t>(interval_ms_, 1, MAX_SCROLL_INTERVAL_MS);
-    has_interval_ = true;
-
-    return interval_ms_;
-}
-
 void HorizontalChartIndicator::UpdateIndicator(float value) {
     auto* ser = lv_chart_get_series_next(lv_chart_, nullptr);
 
@@ -302,43 +305,30 @@ void HorizontalChartIndicator::Update(float value) {
     else if(value > range_end_)
         value = range_end_;
 
-    const uint32_t point_ms = has_received_ms_ ? received_ms_ : lv_tick_get();
-    has_received_ms_ = false;
-    // Unsigned difference: a point stamped before the last one gives a huge gap, which is a stall (no scroll).
-    const uint32_t elapsed = has_last_point_ ? point_ms - last_point_ms_ : 0;
-    const bool is_scrolling = ShouldEaseNextValue() && has_last_point_ && elapsed <= MAX_SCROLL_INTERVAL_MS;
-
-    // An early value cuts the scroll short; what is left of it is small with a steady source.
-    CompleteScroll();
+    const uint32_t now = lv_tick_get();
+    scroll_.OnSample(received_ms_.value_or(now), now, ShouldEaseNextValue() && step_px_ >= 0.5F);
+    received_ms_.reset();
     UpdateIndicator(value);
     value_ = value;
-    last_point_ms_ = point_ms;
-    has_last_point_ = true;
 
-    if(is_scrolling) {
-        StartScroll(UpdateInterval(elapsed));
-
-        return;
+    SetTranslate(scroll_.Translation(step_px_));
+    if(scroll_.Moving()) {
+        EnsureScrollClock();
+    } else {
+        lv_anim_delete(this, ScrollCallback);
+        OnValueShownAtOnce();
     }
-
-    // A stall is no rate to scroll over, nor to estimate from.
-    has_interval_ = false;
-    OnValueShownAtOnce();
 }
 
 void HorizontalChartIndicator::OnProcessingSuspended() {
     CompleteScroll();
-    has_last_point_ = false;
-    has_interval_ = false;
 
     IndicatorBase::OnProcessingSuspended();
 }
 
 void HorizontalChartIndicator::OnPropertyReceived(WidgetPropertyType type) {
-    if(type == WidgetPropertyType::VALUE) {
+    if(type == WidgetPropertyType::VALUE)
         received_ms_ = lv_tick_get();
-        has_received_ms_ = true;
-    }
 
     IndicatorBase::OnPropertyReceived(type);
 }

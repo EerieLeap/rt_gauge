@@ -1916,9 +1916,15 @@ ZTEST(widget_bindings, test_the_first_scroll_after_a_chart_resume_spans_the_inte
     // The next event is 100 ms after the previous one, which is what the scroll spans, not the 70 ms since the replay.
     lv_tick_inc(70);
     PublishSensor(SENSOR_ID, 70.0F);
-    auto* scroll = lv_anim_get(&indicator, nullptr);
-    zassert_not_null(scroll);
-    zassert_equal(lv_anim_get_time(scroll), 100U);
+    auto* chart = lv_obj_get_child(lv_obj_get_child(views_test::WidgetContent(indicator), 0), 0);
+    const int32_t step = lv_obj_get_style_translate_x(chart, LV_PART_MAIN);
+    zassert_true(step > 0);
+    lv_tick_inc(50);
+    lv_anim_refr_now();
+    zassert_within(lv_obj_get_style_translate_x(chart, LV_PART_MAIN), step / 2, 1);
+    lv_tick_inc(50);
+    lv_anim_refr_now();
+    zassert_equal(lv_obj_get_style_translate_x(chart, LV_PART_MAIN), 0);
 }
 
 ZTEST(widget_bindings, test_hidden_digital_value_replays_with_latest_precision) {
