@@ -57,6 +57,13 @@ source "Kconfig.zephyr"
 		  Bench-only display probes and the ui_bench shell command (refresh and flush counters,
 		  driver statistics, full-screen invalidation, LVGL profiler). Never for a shipped build.
 
+	config EERIE_LEAP_BENCH_COMPACT_LOTTIE
+		bool "Optimize Lottie for size on the ESP32-S3 console bench"
+		depends on SHELL
+		help
+		  Keep the bench's added code from costing another 64 KiB page of
+		  PSRAM. Leave this off when measuring display performance.
+
 	config EERIE_LEAP_UI_IMAGE_MAX_SIZE
 		int "Largest image upload"
 		default 4194304

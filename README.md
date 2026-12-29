@@ -56,6 +56,27 @@ into `.vscode` on first use. For existing files, compare with `code --diff .vsco
 and the equivalent for `launch.json`. Merge the build tasks, `inputs`, task references and executable paths;
 keep personal settings. Replace any legacy hardware task missing `--sysbuild` before flashing.
 
+#### Experimental ESP32-S3 fast link
+
+For shorter edit/build cycles, append `-fast-link` to an S3 profile or choose **Build S3 (experimental fast link)**
+in VS Code. These builds have their own directories and are **not hardware-qualified**.
+
+```shell
+scripts/build.sh s3-fast-link
+scripts/build.sh s3-bench-fast-link
+scripts/build.sh s3-display-bench-fast-link
+```
+
+The first build passes `-Dapp_GAUGE_S3_FAST_LINK=ON` to sysbuild. The [linker helper](cmake/s3_fast_link.cmake)
+groups flash code and literals by archive in a build-local copy of Zephyr's S3 application template.
+This reduces Xtensa ld's placement work in both link passes. A one-file rebuild took 51 s instead of
+101 s locally (median of three, SDK 1.0.1). Code addresses change; use the ELF from the matching profile.
+MCUboot, signing and partition checks are unchanged. The regular profiles and releases keep the stock layout.
+To switch back, use the original profile without `-fast-link`.
+
+After a Zephyr update, rebuild the fast profile. Configuration stops if the expected insertion point has
+changed. Do not edit the SDK or generated linker scripts to work around that check.
+
 #### Compiler cache
 
 The Docker image and test CI use the same [verified ccache release](scripts/install_ccache.sh).
@@ -110,6 +131,9 @@ west build -d build/s3-display-bench -p auto -b esp32s3_touch_amoled_1_75/esp32s
 
 (`-Dapp_EXTRA_CONF_FILE=bench.conf` addresses the application image by name and does the same. Do not give MCUboot a
 `-Dmcuboot_EXTRA_CONF_FILE`: it replaces `app/sysbuild/mcuboot.conf`.)
+
+On S3 the console bench builds ThorVG's Lottie sources at `-Os` to keep the existing heaps and features.
+Use the display bench for performance comparisons: it retains production's `-O2` for Lottie.
 
 #### Flash layout, signing and size checks
 

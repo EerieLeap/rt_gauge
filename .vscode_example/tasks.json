@@ -29,6 +29,14 @@
             "detail": "S3 bench with display probes in build/s3-display-bench"
         },
         {
+            "label": "Build S3 (experimental fast link)",
+            "type": "shell",
+            "command": "scripts/build.sh ${input:fastLink}",
+            "group": "build",
+            "problemMatcher": ["$gcc"],
+            "detail": "Build a separate S3 development image with grouped linker sections"
+        },
+        {
             "label": "Build P4 LCD5",
             "type": "shell",
             "command": "scripts/build.sh p4",
@@ -192,6 +200,12 @@
     ],
     "inputs": [
         {
+            "id": "fastLink",
+            "type": "pickString",
+            "description": "Experimental S3 build profile",
+            "options": ["s3-fast-link", "s3-bench-fast-link", "s3-display-bench-fast-link"]
+        },
+        {
             "id": "hardware",
             "type": "pickString",
             "description": "Hardware profile",
@@ -201,7 +215,8 @@
             "id": "profile",
             "type": "pickString",
             "description": "Profile to rebuild from scratch",
-            "options": ["s3", "p4", "s3-bench", "s3-display-bench", "native", "qemu-a9"]
+            "options": ["s3", "p4", "s3-bench", "s3-display-bench", "native", "qemu-a9",
+                        "s3-fast-link", "s3-bench-fast-link", "s3-display-bench-fast-link"]
         }
     ]
 }

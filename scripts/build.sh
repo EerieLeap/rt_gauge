@@ -4,13 +4,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 usage() {
-    echo "Usage: $0 {s3|p4|s3-bench|s3-display-bench|native|qemu-a9} [--pristine]" >&2
+    echo "Usage: $0 {s3[-bench|-display-bench][-fast-link]|p4|native|qemu-a9} [--pristine]" >&2
     exit 2
 }
 
 profile=${1:-}
 case "$profile" in
-    s3|s3-bench|s3-display-bench) board=esp32s3_touch_amoled_1_75/esp32s3/procpu ;;
+    s3|s3-bench|s3-display-bench|s3-fast-link|s3-bench-fast-link|s3-display-bench-fast-link)
+        board=esp32s3_touch_amoled_1_75/esp32s3/procpu ;;
     p4) board=esp32p4_wifi6_touch_lcd_5/esp32p4/hpcore ;;
     native) board=native_sim ;;
     qemu-a9) board=qemu_cortex_a9 ;;
@@ -29,7 +30,10 @@ if [[ $board == esp32* ]]; then
     if [[ $pristine == always || ! -f $dir/build.ninja ]]; then
         openocd=/home/ubuntu/zephyr/workspace/utilities/openocd-esp32
         args+=(-- -DOPENOCD="$openocd/bin/openocd" -DOPENOCD_DEFAULT_PATH="$openocd/share/openocd/scripts")
-        case "$profile" in
+        if [[ $profile == *-fast-link ]]; then
+            args+=(-Dapp_GAUGE_S3_FAST_LINK=ON)
+        fi
+        case "${profile%-fast-link}" in
             s3-bench) args+=(-DEXTRA_CONF_FILE=bench.conf) ;;
             s3-display-bench) args+=("-DEXTRA_CONF_FILE=bench.conf;display_bench.conf") ;;
         esac
