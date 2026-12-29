@@ -2,6 +2,7 @@
 
 #include <lvgl.h>
 
+#include "views/rendering/stroke_mask.h"
 #include "views/widgets/indicators/indicator_base.h"
 
 namespace eerie_leap::views::widgets::indicators {
@@ -26,6 +27,9 @@ private:
     lv_obj_t* viewport_{};
     lv_obj_t* lv_chart_{};
 
+    rendering::StrokeMask line_mask_;
+    bool line_dirty_ = true;
+
     // What one new point moves the others, in pixels.
     float step_px_ = 0;
     int32_t translate_px_ = 0;
@@ -42,6 +46,7 @@ private:
     void UpdateIndicator(float value) override;
     lv_obj_t* Create(lv_obj_t* parent, HorizontalChartIndicatorType type);
     void UpdateGeometry();
+    bool BuildLineMask(lv_chart_series_t* series);
     void SetTranslate(int32_t pixels);
     void CompleteScroll();
     void StartScroll(uint32_t duration_ms);
@@ -49,6 +54,7 @@ private:
 
     static void ScrollCallback(void* obj, int32_t pixels);
     static void ViewportCallback(lv_event_t* event);
+    static void DrawLine(lv_event_t* event);
 
     int DoRender() override;
     int ApplyTheme(const ITheme& theme) override;

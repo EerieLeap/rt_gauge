@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -45,13 +46,13 @@ struct Chart {
     std::shared_ptr<Frame> root = MakeRoot();
     HorizontalChartIndicator indicator;
 
-    Chart(HorizontalChartIndicatorType type, bool is_smoothed, double max = 100.0) :
+    Chart(HorizontalChartIndicatorType type, bool is_smoothed, double max = 100.0, int32_t points = POINTS) :
         indicator(1, root, WidgetContext{}) {
         auto configuration = make_shared_pmr<WidgetConfiguration>(Mrm::GetExtPmr());
         configuration->type = WidgetType::IndicatorHorizontalChart;
         configuration->id = 1;
         configuration->properties[WidgetPropertyType::CHART_TYPE] = static_cast<int>(type);
-        configuration->properties[WidgetPropertyType::CHART_POINT_COUNT] = POINTS;
+        configuration->properties[WidgetPropertyType::CHART_POINT_COUNT] = points;
         configuration->properties[WidgetPropertyType::MAX_VALUE] = max;
         configuration->properties[WidgetPropertyType::IS_SMOOTHED] = is_smoothed;
         indicator.Configure(configuration);
@@ -85,10 +86,11 @@ struct Chart {
     // What the scroll moves by, from the geometry the box asks for.
     int32_t Step() const {
         const bool is_line = lv_chart_get_type(Plot()) == LV_CHART_TYPE_LINE;
+        const auto slots = lv_chart_get_point_count(Plot()) - (is_line ? 1U : 0U);
 
-        return static_cast<int32_t>(std::lround(
-            static_cast<float>(lv_obj_get_width(Plot())) / static_cast<float>(is_line ? POINTS : POINTS + 1)
-        ));
+        return static_cast<int32_t>(
+            std::lround(static_cast<float>(lv_obj_get_width(Plot())) / static_cast<float>(slots))
+        );
     }
 };
 
@@ -147,6 +149,58 @@ ZTEST(horizontal_chart, test_the_geometry_follows_the_box) {
         zassert_equal(lv_obj_get_width(chart.Plot()), width + extra);
         zassert_equal(lv_obj_get_x(chart.Plot()), -extra);
     }
+}
+
+ZTEST(horizontal_chart, test_line_rounds_extrema_and_rescales_without_new_samples) {
+    ScopedLvglLock lock;
+    Chart chart(HorizontalChartIndicatorType::Line, false);
+    lv_chart_set_series_color(chart.Plot(), chart.Series(), lv_color_white());
+    for(float value : { 100.F, 0.F, 100.F, 0.F, 100.F, 0.F })
+        chart.indicator.Update(value);
+
+    for(const auto& [width, height] : { std::pair{ 120U, 144U }, std::pair{ 80U, 48U } }) {
+        chart.indicator.SetSizePx({ width, height });
+        lv_obj_update_layout(chart.root->GetObject());
+        const std::unique_ptr<lv_draw_buf_t, decltype(&lv_draw_buf_destroy)> snapshot(
+            lv_snapshot_take(chart.Viewport(), LV_COLOR_FORMAT_ARGB8888), lv_draw_buf_destroy
+        );
+        zassert_not_null(snapshot);
+        zassert_equal(snapshot->header.w, width);
+        zassert_equal(snapshot->header.h, height);
+        const auto step = width / (POINTS - 1);
+        for(uint32_t x = 0; x < step; ++x) {
+            // With a reversal at both ends, the first interval eases out of the trough and into the peak.
+            const double t = (x + 0.5) / step;
+            const auto y = static_cast<uint32_t>(3 + (height - 6) * (1 - t * t * (3 - 2 * t)));
+            zassert_true(views_test::PixelRow(*snapshot, y)[x].alpha >= 250, "missing curve at %u,%u", x, y);
+        }
+        for(uint32_t y = 0; y < height; ++y) {
+            const auto* row = views_test::PixelRow(*snapshot, y);
+            zassert_equal(row[y < height / 2 ? 0 : step].alpha, 0, "stray pixel at row %u", y);
+        }
+    }
+}
+
+ZTEST(horizontal_chart, test_line_does_not_leave_a_faint_scanline_across_the_plot) {
+    ScopedLvglLock lock;
+    Chart chart(HorizontalChartIndicatorType::Line, false, 10000.0, 30);
+    chart.indicator.SetSizePx({ 466, 162 });
+    // One frame of the S3-size sine sweep that lit all 466 pixels of row 47, including both edges.
+    for(int value : { 7190, 6215, 5187, 4151, 3152, 2233, 1432, 826, 477, 68, 43, 226, 412, 931, 2012, 3048, 3597, 4308,
+            5694, 7100, 7826, 8254, 8988, 9719, 9975, 10000, 9934, 9517, 8708, 8110, 7667 })
+        chart.indicator.Update(static_cast<float>(value));
+    lv_obj_update_layout(chart.root->GetObject());
+    const std::unique_ptr<lv_draw_buf_t, decltype(&lv_draw_buf_destroy)> snapshot(
+        lv_snapshot_take(chart.Viewport(), LV_COLOR_FORMAT_A8), lv_draw_buf_destroy
+    );
+    zassert_not_null(snapshot);
+    zassert_equal(snapshot->header.w, 466);
+    zassert_equal(snapshot->header.h, 162);
+    const auto* row = snapshot->data + 47 * snapshot->header.stride;
+    const auto lit = std::count_if(row, row + 466, [](uint8_t alpha) {
+        return alpha != 0;
+    });
+    zassert_true(lit >= 6 && lit <= 16, "expected only the steep crossing, got %d pixels", static_cast<int>(lit));
 }
 
 ZTEST(horizontal_chart, test_values_sit_on_the_fixed_scale) {

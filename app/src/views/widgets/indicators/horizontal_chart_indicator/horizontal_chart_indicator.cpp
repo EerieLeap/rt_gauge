@@ -1,8 +1,11 @@
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <ranges>
 #include <stdexcept>
-#include <string>
 #include <utility>
+
+#include <zephyr/logging/log.h>
 
 #include "domain/ui_domain/models/widget_property.h"
 #include "utilities/type/config_value.h"
@@ -16,6 +19,16 @@ using namespace eerie_leap::utilities::type;
 using namespace eerie_leap::domain::ui_domain::models;
 using namespace eerie_leap::views::utilitites;
 using namespace eerie_leap::views::themes;
+using eerie_leap::views::rendering::PathPoint;
+using eerie_leap::views::rendering::StrokeMask;
+
+LOG_MODULE_REGISTER(horizontal_chart_logger);
+
+namespace {
+
+constexpr int32_t LINE_WIDTH = 6;
+
+} // namespace
 
 HorizontalChartIndicator::HorizontalChartIndicator(uint32_t id, std::shared_ptr<Frame> parent, WidgetContext context) :
     IndicatorBase(id, std::move(parent), std::move(context)) {}
@@ -28,6 +41,8 @@ HorizontalChartIndicator::~HorizontalChartIndicator() {
     lv_anim_delete(this, ScrollCallback);
     if(viewport_ != nullptr)
         lv_obj_remove_event_cb_with_user_data(viewport_, ViewportCallback, this);
+    if(lv_chart_ != nullptr)
+        lv_obj_remove_event_cb_with_user_data(lv_chart_, DrawLine, this);
 }
 
 int32_t HorizontalChartIndicator::PointCount() const {
@@ -40,6 +55,7 @@ int HorizontalChartIndicator::DoRender() {
     translate_px_ = 0;
     has_last_point_ = false;
     has_interval_ = false;
+    line_mask_.Reset();
 
     auto* viewport = Create(content_frame_->GetObject(), chart_type_);
     const auto child = std::make_shared<Frame>(Frame::Create(viewport).Build());
@@ -107,10 +123,14 @@ lv_obj_t* HorizontalChartIndicator::Create(lv_obj_t* parent, HorizontalChartIndi
     lv_obj_set_scrollable(lv_chart_, false);
     lv_obj_set_clickable(lv_chart_, false);
 
-    if(type == HorizontalChartIndicatorType::Bar)
+    if(type == HorizontalChartIndicatorType::Bar) {
         lv_obj_set_style_pad_column(lv_chart_, 2, LV_PART_MAIN);
-    else
-        lv_obj_set_style_line_width(lv_chart_, 6, LV_PART_ITEMS);
+    } else {
+        lv_obj_set_style_line_width(lv_chart_, LINE_WIDTH, LV_PART_ITEMS);
+        const auto draw = static_cast<lv_event_code_t>(LV_EVENT_DRAW_MAIN | LV_EVENT_PREPROCESS);
+        if(lv_obj_add_event_cb(lv_chart_, DrawLine, draw, this) == nullptr)
+            LOG_WRN("Chart %u could not attach its line mask, using LVGL segments.", id_);
+    }
 
     lv_chart_set_type(lv_chart_, chart_type);
 
@@ -130,6 +150,51 @@ lv_obj_t* HorizontalChartIndicator::Create(lv_obj_t* parent, HorizontalChartIndi
     return viewport_;
 }
 
+bool HorizontalChartIndicator::BuildLineMask(lv_chart_series_t* series) {
+    const int32_t width = lv_obj_get_content_width(lv_chart_);
+    const int32_t height = lv_obj_get_content_height(lv_chart_);
+    // Work in plot coordinates, including the hidden sample. SHIFT stores the oldest point at start.
+    const auto count = lv_chart_get_point_count(lv_chart_);
+    const auto start = lv_chart_get_x_start_point(lv_chart_, series);
+    const auto* values = lv_chart_get_series_y_array(lv_chart_, series);
+    const auto sample = [=](uint32_t i) {
+        return values[(start + i) % count];
+    };
+    // Only the as-yet unfilled prefix is missing. DrawLine has checked the last two points.
+    uint32_t first = 0;
+    while(sample(first) == LV_CHART_POINT_NONE)
+        ++first;
+
+    const float dx = static_cast<float>(width) / static_cast<float>(count - 1);
+    const float inset = static_cast<float>(std::min(LINE_WIDTH, height)) * 0.5F;
+    const float scale = (static_cast<float>(height) - 2.F * inset) / LVGL_VALUE_SCALE;
+    const auto points = std::views::iota(first, count) | std::views::transform([=](uint32_t i) {
+        return PathPoint{ static_cast<float>(i) * dx,
+            inset + static_cast<float>(LVGL_VALUE_SCALE - sample(i)) * scale };
+    });
+    return line_mask_.Rasterize(width, height, LINE_WIDTH, points, StrokeMask::Path::MonotoneSpline);
+}
+
+void HorizontalChartIndicator::DrawLine(lv_event_t* event) {
+    auto* self = static_cast<HorizontalChartIndicator*>(lv_event_get_user_data(event));
+    auto* plot = self->lv_chart_;
+    auto* series = lv_chart_get_series_next(plot, nullptr);
+    // A zero-length round stroke would turn the lone initial sample into a dot.
+    const auto count = lv_chart_get_point_count(plot);
+    const auto previous = (lv_chart_get_x_start_point(plot, series) + count - 2) % count;
+    if(lv_chart_get_series_y_array(plot, series)[previous] == LV_CHART_POINT_NONE) {
+        lv_event_stop_processing(event);
+        return;
+    }
+
+    // Rasterize on the renderer, not the sensor bus worker. Scroll ticks and theme changes only blit.
+    if(std::exchange(self->line_dirty_, false) && !self->BuildLineMask(series))
+        LOG_WRN("Chart %u failed to rasterize its line, using LVGL segments.", self->id_);
+
+    if(self->line_mask_.Draw(lv_event_get_layer(event), plot, LV_PART_ITEMS, lv_chart_get_series_color(plot, series)))
+        lv_event_stop_processing(event);
+}
+
 // At rest the visible part of the chart is exactly a chart of N points over the box. The chart has one point more,
 // to the left of the box, and is that much wider; a new point shifts the others by one step.
 void HorizontalChartIndicator::UpdateGeometry() {
@@ -137,6 +202,7 @@ void HorizontalChartIndicator::UpdateGeometry() {
         return;
 
     CompleteScroll();
+    line_dirty_ = true;
 
     const int32_t count = PointCount();
     const int32_t width = lv_obj_get_content_width(viewport_);
@@ -223,6 +289,7 @@ void HorizontalChartIndicator::UpdateIndicator(float value) {
     auto* ser = lv_chart_get_series_next(lv_chart_, nullptr);
 
     lv_chart_set_next_value(lv_chart_, ser, ToLvglScale(value));
+    line_dirty_ = true;
 }
 
 void HorizontalChartIndicator::Update(float value) {

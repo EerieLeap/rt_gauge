@@ -111,6 +111,13 @@ if(TARGET modules__lvgl)
     target_compile_options(gauge_speed_opts INTERFACE -O2)
     target_link_libraries(modules__lvgl PRIVATE gauge_speed_opts)
 endif()
+# The S3 also rasterizes strokes on the renderer thread, outside LVGL.
+if(CONFIG_SOC_SERIES_ESP32S3)
+    set_source_files_properties(
+        src/views/rendering/monotone_spline.cpp
+        src/views/rendering/stroke_mask.cpp
+        PROPERTIES COMPILE_OPTIONS -O2)
+endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/builtin_fonts.cmake)
 
 # Enable compile_commands.json

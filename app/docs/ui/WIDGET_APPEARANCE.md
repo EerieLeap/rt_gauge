@@ -531,6 +531,22 @@ over 10 s, the first value and the first after a suspension do not scroll.
 Without `IS_SMOOTHED` the chart jumps a point per value. A scrolling chart
 redraws its whole area every frame while it moves.
 
+Line charts draw a 6 px antialiased stroke through the readings. A monotone
+cubic joins adjacent samples without overshooting a peak or dipping below a
+trough. The range limits sit 3 px inside the plot so the whole stroke fits.
+`IS_SMOOTHED` controls scrolling only. The first draw after a sample or resize
+rasterizes the curve directly into an alpha mask, including the hidden point.
+Scrolling and recoloring reuse it. If the mask cannot be built, the chart logs
+a warning and draws LVGL's line segments instead.
+
+The chart owns the history and maps it to plot coordinates. The reusable
+[stroke mask](../../src/views/rendering/stroke_mask.h) takes local points and
+a stroke width, caches the covered rows as A8 in external memory, and applies
+color at draw time. Use a polyline for arbitrary line segments, or the
+[monotone spline](../../src/views/rendering/monotone_spline.h) for points with
+strictly increasing, not necessarily equally spaced, x coordinates. The
+spline emits chords directly to the renderer without allocating a second path.
+
 Persisted IDs 0-33 and CBOR version 1/layout are unchanged. Opacity is ID 34;
 the six colors are IDs 35-40; animation type, requested active, and duration are
 IDs 41-43; `FONT_FILE_PATH` and `FONT_SIZE_PX` are IDs 49 and 50. Old

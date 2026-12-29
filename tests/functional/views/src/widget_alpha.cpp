@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -212,6 +213,83 @@ ZTEST(widget_alpha, test_screen_switches_do_not_draw_a_line_on_an_idle_chart) {
     Publish(WidgetPropertyType::VALUE, 0);
     scene.CheckBrightness(255);
 }
+
+ZTEST(widget_alpha, test_chart_line_has_solid_joins_and_constant_perpendicular_width) {
+    using eerie_leap::views::widgets::indicators::HorizontalChartIndicatorType;
+    auto configuration = Configuration(WidgetType::IndicatorHorizontalChart);
+    configuration->properties[WidgetPropertyType::CHART_TYPE] = static_cast<int>(HorizontalChartIndicatorType::Line);
+    configuration->properties[WidgetPropertyType::CHART_POINT_COUNT] = 3;
+    configuration->properties[WidgetPropertyType::MAX_VALUE] = 58.0;
+    Scene scene(configuration);
+
+    // The peak must meet its sample with a horizontal tangent, not a notch or a sharp corner.
+    for(int value : { 0, 58, 0 })
+        Publish(WidgetPropertyType::VALUE, value);
+    const auto peak = scene.RedPixels();
+    for(int x = 30; x < 34; ++x) {
+        for(int y = 1; y < 6; ++y)
+            zassert_true(peak[y * EXTENT + x] >= 250, "gap at %d,%d", x, y);
+    }
+
+    // The two shallower slopes straddle a width rounding boundary in the segment renderer.
+    // Use a straight ramp, so the last interval has constant slope right up to its endpoint.
+    for(int rise : { 29, 14, 15, 0 }) {
+        for(int value : { 0, rise, 2 * rise })
+            Publish(WidgetPropertyType::VALUE, value);
+        const auto pixels = scene.RedPixels();
+        int coverage = 0;
+        for(int x = 40; x < 56; ++x) {
+            for(int y = 0; y < EXTENT; ++y)
+                coverage += pixels[y * EXTENT + x];
+        }
+        const double width = coverage / (255.0 * std::hypot(16.0, rise / 2.0));
+        zassert_within(width, 6.0, 0.12, "rise=%d width=%g", rise, width);
+    }
+}
+
+ZTEST(widget_alpha, test_chart_limits_show_the_full_stroke_without_leaving_stray_rows) {
+    using eerie_leap::views::widgets::indicators::HorizontalChartIndicatorType;
+    auto configuration = Configuration(WidgetType::IndicatorHorizontalChart);
+    configuration->properties[WidgetPropertyType::CHART_TYPE] = static_cast<int>(HorizontalChartIndicatorType::Line);
+    configuration->properties[WidgetPropertyType::CHART_POINT_COUNT] = 3;
+    Scene scene(configuration);
+    for(int value : { 100, 0, 100 }) {
+        for(int i = 0; i < 4; ++i)
+            Publish(WidgetPropertyType::VALUE, value);
+        const auto pixels = scene.RedPixels();
+        for(int y = 0; y < EXTENT; ++y) {
+            const bool covered = value == 100 ? y < 6 : y >= EXTENT - 6;
+            for(int x = 0; x < EXTENT; ++x)
+                zassert_equal(pixels[y * EXTENT + x], covered ? 255 : 0, "value=%d at %d,%d", value, x, y);
+        }
+    }
+}
+
+#ifdef CONFIG_GAUGE_TRANSITION_CACHE
+ZTEST(widget_alpha, test_chart_line_scrolls_and_recolors_on_the_swapped_panel) {
+    using eerie_leap::views::widgets::indicators::HorizontalChartIndicatorType;
+    views_test::TransitionPanel panel;
+    auto configuration = Configuration(WidgetType::IndicatorHorizontalChart);
+    configuration->properties[WidgetPropertyType::CHART_TYPE] = static_cast<int>(HorizontalChartIndicatorType::Line);
+    configuration->properties[WidgetPropertyType::CHART_POINT_COUNT] = 3;
+    configuration->properties[WidgetPropertyType::IS_SMOOTHED] = true;
+    Scene scene(configuration);
+    for(int value : { 25, 75, 25 }) {
+        Publish(WidgetPropertyType::VALUE, value);
+        panel.Advance(1000);
+    }
+    zassert_equal(panel.Pixel(32, 17), 0xffff);
+    Publish(WidgetPropertyType::VALUE, 25);
+    panel.Advance(500);
+    zassert_equal(panel.Pixel(16, 17), 0xffff);
+    zassert_equal(panel.Pixel(32, 17), 0);
+    Publish(PRIMARY, std::string("#FF0000FF"));
+    panel.Advance(0);
+    zassert_equal(panel.Pixel(16, 17), 0xf800);
+    panel.Advance(500);
+    zassert_equal(panel.Pixel(0, 17), 0xf800);
+}
+#endif
 
 ZTEST(widget_alpha, test_chart_pixels_compose_series_alpha_once_and_preserve_history) {
     using eerie_leap::views::widgets::indicators::HorizontalChartIndicatorType;
