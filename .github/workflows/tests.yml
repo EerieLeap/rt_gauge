@@ -194,6 +194,24 @@ jobs:
         working-directory: rt_gauge
         run: env -u CCACHE_IGNOREOPTIONS west build -p always -b ${{ matrix.board }} --sysbuild ./app -d build -o=-j4
 
+      # The dev container links S3 builds with a patched ld (scripts/install_xtensa_ld.sh). This
+      # build used the SDK's; relinked with the patched one, both passes must be byte-identical.
+      - name: Restore the patched Xtensa ld
+        if: startsWith(matrix.board, 'esp32s3')
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/xtensa-ld
+          key: xtensa-ld-${{ runner.os }}-${{ runner.arch }}-sdk-${{ env.SDK_VERSION }}-${{ hashFiles('rt_gauge/scripts/install_xtensa_ld.sh', 'rt_gauge/scripts/patches/binutils/*') }}
+
+      - name: Check the patched Xtensa ld against the SDK's
+        if: startsWith(matrix.board, 'esp32s3')
+        working-directory: rt_gauge
+        run: |
+          command -v bison >/dev/null && command -v flex >/dev/null || \
+            sudo apt-get install -y --no-install-recommends bison flex
+          scripts/install_xtensa_ld.sh --sdk "$GITHUB_WORKSPACE/zephyr-sdk" --prefix "$RUNNER_TEMP/xtensa-ld"
+          env -u CCACHE_IGNOREOPTIONS scripts/verify_xtensa_ld.py build --ld-dir "$RUNNER_TEMP/xtensa-ld/current/bin"
+
       - name: Compiler cache statistics
         if: always()
         run: env -u CCACHE_IGNOREOPTIONS ccache -s

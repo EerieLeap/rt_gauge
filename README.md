@@ -56,6 +56,33 @@ into `.vscode` on first use. For existing files, compare with `code --diff .vsco
 and the equivalent for `launch.json`. Merge the build tasks, `inputs`, task references and executable paths;
 keep personal settings. Replace any legacy hardware task missing `--sysbuild` before flashing.
 
+#### Faster ESP32-S3 links (patched Xtensa ld)
+
+The SDK's Xtensa ld spends most of an S3 build placing literals, with an algorithm quadratic in the
+number of input sections: about 45 s for each of the two link passes. [scripts/install_xtensa_ld.sh](scripts/install_xtensa_ld.sh)
+builds the SDK's own binutils (the pinned commit and ESP32-S3 core of the installed SDK) with the
+[linear literal placement](scripts/patches/binutils/0001-ld-xtensa-make-literal-placement-linear.patch) of
+[espressif/binutils-gdb#5](https://github.com/espressif/binutils-gdb/pull/5) (not merged yet), outside the SDK. Its
+output is **byte-identical**: same ELF files and maps, for both passes. A one-file S3 rebuild took 19 s instead of
+101 s locally, a warm-cache pristine one 42 s instead of 123 s (SDK 1.0.1).
+
+The dev container installs it and sets `GAUGE_XTENSA_LD_DIR`, so its S3 builds use it; configuration prints
+`Linking with the patched Xtensa ld`. Elsewhere (needs `bison`, `flex`, `gcc`, `make` and `git`, about a minute),
+export the variable in your shell profile, since every CMake run reads it:
+
+```shell
+scripts/install_xtensa_ld.sh            # prints GAUGE_XTENSA_LD_DIR=<dir>
+export GAUGE_XTENSA_LD_DIR=<dir>
+scripts/build.sh s3 --pristine          # the variable is read when CMake configures
+scripts/verify_xtensa_ld.py build/s3    # relinks with the other ld and compares
+```
+
+Only the S3 application uses it (GCC takes `ld.bfd` from `-B<dir>`); MCUboot, the P4 and the simulators keep their
+linkers. A build whose SDK does not match the installed ld warns and uses the SDK's; `-Dapp_GAUGE_XTENSA_LD_DIR=`
+turns it off for one build directory. CI and releases link with the SDK's ld, and CI's S3 job relinks its build with
+the patched one and fails unless both passes are byte-identical. A new SDK needs its binutils commit and overlay
+checksums in the installer, and the patch rebased if it no longer applies.
+
 #### Experimental ESP32-S3 fast link
 
 For shorter edit/build cycles, append `-fast-link` to an S3 profile or choose **Build S3 (experimental fast link)**
@@ -70,7 +97,8 @@ scripts/build.sh s3-display-bench-fast-link
 The first build passes `-Dapp_GAUGE_S3_FAST_LINK=ON` to sysbuild. The [linker helper](cmake/s3_fast_link.cmake)
 groups flash code and literals by archive in a build-local copy of Zephyr's S3 application template.
 This reduces Xtensa ld's placement work in both link passes. A one-file rebuild took 51 s instead of
-101 s locally (median of three, SDK 1.0.1). Code addresses change; use the ELF from the matching profile.
+101 s locally with the SDK's ld, and 16.5 s instead of 19 s with the patched one (median of three, SDK 1.0.1).
+Code addresses change; use the ELF from the matching profile.
 MCUboot, signing and partition checks are unchanged. The regular profiles and releases keep the stock layout.
 To switch back, use the original profile without `-fast-link`.
 
