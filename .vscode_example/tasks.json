@@ -107,7 +107,7 @@
         {
             "label": "Run Views Tests (incremental)",
             "type": "shell",
-            "command": "west twister -n --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-native -T ./tests/functional/views",
+            "command": "west twister --aggressive-no-clean --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-native -T ./tests/functional/views",
             "problemMatcher": ["$gcc"]
         },
         {
@@ -119,7 +119,7 @@
         {
             "label": "Run rt_core Tests (incremental)",
             "type": "shell",
-            "command": "west twister -n --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-core-native -T modules/eerie_leap_rt_core/tests",
+            "command": "west twister --aggressive-no-clean --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-core-native -T modules/eerie_leap_rt_core/tests",
             "problemMatcher": ["$gcc"]
         },
         {

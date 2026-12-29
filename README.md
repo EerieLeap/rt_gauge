@@ -337,13 +337,17 @@ scripts/build.sh p4
 
 ### Tests
 
-`-n` keeps Twister's output and rebuilds incrementally **before running the tests**. Use distinct
-directories for the gauge and rt_core. After changing toolchains or configurations, replace `-n`
-with `-c` once to start clean. CI still uses `-c`.
+`--aggressive-no-clean` keeps Twister's output and runs only Ninja in each build directory **before running the
+tests**; Ninja re-runs CMake itself when a CMake file or Kconfig fragment changes. Twister's own CMake arguments are
+not re-applied, so after changing a `testcase.yaml`, the toolchain or the configuration, run once with `-c` to start
+clean. Use distinct directories for the gauge and rt_core. CI still uses `-c`.
+
+A scenario's Kconfig goes in a fragment under its suite's `conf/`, listed in `extra_conf_files`, not in
+`extra_configs`: Twister rewrites the `extra_configs` file before every build, which makes every rerun re-run CMake.
 
 ```shell
-west twister -n --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-native -T ./tests/functional/views
-west twister -n --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-core-native -T modules/eerie_leap_rt_core/tests
+west twister --aggressive-no-clean --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-native -T ./tests/functional/views
+west twister --aggressive-no-clean --disable-warnings-as-errors -j 4 -p native_sim -O twister-out-core-native -T modules/eerie_leap_rt_core/tests
 west twister -c --disable-warnings-as-errors -j 4 -O twister-out -T ./tests
 ```
 

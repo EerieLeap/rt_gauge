@@ -12,5 +12,5 @@ tests:
   # A build without the UI preview: the group is not registered and MCUmgr answers as it does for any group it
   # does not serve.
   functional.smp_ui.no_preview:
-    extra_configs:
-      - CONFIG_EERIE_LEAP_UI_PREVIEW=n
+    extra_conf_files:
+      - conf/no_preview.conf
