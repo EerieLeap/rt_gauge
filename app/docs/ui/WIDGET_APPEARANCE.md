@@ -524,12 +524,33 @@ record's value is no reading) and the first after a suspension are shown at
 once; an easing a suspension cut short completes on restoration. After
 an explicit `IS_ACTIVE=false`, whose events are dropped, the first event is also
 shown at once. Bars and filled arcs position their fill on a 0..10000 scale over
-the range, so they move in sub-unit steps. The horizontal chart keeps one point
-more than it shows, hidden left of its box, and scrolls a point's width back to
-rest over the interval between values (an average of the last intervals); a gap
-over 10 s, the first value and the first after a suspension do not scroll.
-Without `IS_SMOOTHED` the chart jumps a point per value. A scrolling chart
-redraws its whole area every frame while it moves.
+the range, so they move in sub-unit steps.
+
+Horizontal line and bar charts append each reading immediately. With
+`IS_SMOOTHED`, the [scroll controller](../../src/views/widgets/indicators/horizontal_chart_indicator/chart_scroll_controller.h)
+moves the plot by elapsed time and gradually adjusts its speed to the sample
+rate. Two older points sit outside the viewport on the left, so an early
+arrival can carry the unfinished motion into the next step without queueing
+new readings. `CHART_POINT_COUNT` still controls the visible history. The
+plot stops at the latest reading if data runs out. A gap over 10 s, the first
+value and the first after a suspension do not scroll. Without `IS_SMOOTHED`
+the chart jumps a point per value.
+
+Line charts draw a 6 px antialiased stroke through the readings. A monotone
+cubic joins adjacent samples without overshooting a peak or dipping below a
+trough. The range limits sit 3 px inside the plot so the whole stroke fits.
+`IS_SMOOTHED` controls scrolling only. The first draw after a sample or resize
+rasterizes the curve directly into an alpha mask, including the hidden history.
+Scrolling and recoloring reuse it. If the mask cannot be built, the chart logs
+a warning and draws LVGL's line segments instead.
+
+The chart owns the history and maps it to plot coordinates. The reusable
+[stroke mask](../../src/views/rendering/stroke_mask.h) takes local points and
+a stroke width, caches the covered rows as A8 in external memory, and applies
+color at draw time. Use a polyline for arbitrary line segments, or the
+[monotone spline](../../src/views/rendering/monotone_spline.h) for points with
+strictly increasing, not necessarily equally spaced, x coordinates. The
+spline emits chords directly to the renderer without allocating a second path.
 
 Persisted IDs 0-33 and CBOR version 1/layout are unchanged. Opacity is ID 34;
 the six colors are IDs 35-40; animation type, requested active, and duration are
